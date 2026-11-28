@@ -412,7 +412,7 @@ static void rx_fpu_finish(CPUState *env, unsigned cause, void *retaddr)
     env->fpsw = rx_fpsw_normalize((env->fpsw & ~FPSW_CAUSE_MASK) | cause | sticky);
     if((cause & enabled) || (cause & FPSW_CE)) {
         if(retaddr) {
-            /* A TCG block may contain instructions after the fault. */
+            /* The active TB remains available if an MMIO callback flushed the cache. */
             cpu_restore_state_and_restore_instructions_count(env, env->current_tb, (uintptr_t)retaddr, true);
         }
         env->exception_index = EXCP_RX_FLOATING_POINT;
@@ -523,20 +523,19 @@ static uint32_t rx_fpu(CPUState *env, int op, uint32_t dst, uint32_t src)
     return rx_fpu_at(env, op, dst, src, NULL);
 }
 
-static void rx_do_fcmp(CPUState *env, int ex, uint32_t a, uint32_t b)
+static void rx_do_fcmp(CPUState *env, uint32_t a, uint32_t b, void *retaddr)
 {
     float_status status = { 0 };
     int relation;
-    if(!ex) return;
     if(!rx_float_nan(a) && !rx_float_nan(b)) {
         if(rx_float_denormal(a) || rx_float_denormal(b)) {
-            if(!(env->fpsw & FPSW_DN)) rx_fpu_finish(env, FPSW_CE, NULL);
+            if(!(env->fpsw & FPSW_DN)) rx_fpu_finish(env, FPSW_CE, retaddr);
             if(rx_float_denormal(a)) a &= 0x80000000u;
             if(rx_float_denormal(b)) b &= 0x80000000u;
         }
     }
     relation = float32_compare_quiet(a, b, &status);
-    rx_fpu_finish(env, get_float_exception_flags(&status) & float_flag_invalid ? FPSW_CV : 0, NULL);
+    rx_fpu_finish(env, get_float_exception_flags(&status) & float_flag_invalid ? FPSW_CV : 0, retaddr);
     env->psw &= ~(PSW_ZERO | PSW_SIGN | PSW_OVERFLOW);
     if(relation == float_relation_equal) env->psw |= PSW_ZERO;
     if(relation == float_relation_less) env->psw |= PSW_SIGN;
@@ -545,7 +544,7 @@ static void rx_do_fcmp(CPUState *env, int ex, uint32_t a, uint32_t b)
 
 void helper_rx_fcmp(CPUState *env, target_ulong dst, target_ulong src)
 {
-    rx_do_fcmp(env, 1, dst, src);
+    rx_do_fcmp(env, dst, src, GETPC_INTERNAL());
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1979,7 +1978,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
                 switch(fop) {
                     case 0x20: SETR(fdst_reg, rx_fpu(env, RX_FPU_SUB, fdst, fsrc)); break;
-                    case 0x21: rx_do_fcmp(env, ex, fdst, fsrc); break;
+                    case 0x21: if(ex) rx_do_fcmp(env, fdst, fsrc, NULL); break;
                     case 0x22: case 0x23: case 0x24: SETR(fdst_reg, rx_fpu(env, fop - 0x20, fdst, fsrc)); break;
                     case 0x25: case 0x26: case 0x28: case 0x29:
                         SETR(fdst_reg, rx_fpu(env, fop - 0x20, fdst, fsrc)); break;
@@ -2258,7 +2257,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 uint32_t dst = GETR(rd);
                 switch(b2 >> 4) {
                     case 0: SETR(rd, rx_fpu(env, RX_FPU_SUB, dst, imm)); break;
-                    case 1: rx_do_fcmp(env, ex, dst, imm); break;
+                    case 1: if(ex) rx_do_fcmp(env, dst, imm, NULL); break;
                     case 2: case 3: case 4: SETR(rd, rx_fpu(env, b2 >> 4, dst, imm)); break;
                     default: result = -1; goto done;
                 }
