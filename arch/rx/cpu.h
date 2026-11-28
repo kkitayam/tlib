@@ -131,6 +131,8 @@ typedef struct CPUState {
     bool singlestep_enabled;
 
     CPU_COMMON
+    /* Mode captured on entry to the interpreter, including length probes. */
+    uint32_t interpreter_mode;
     bool force_interpreter;
     bool store_stats_enabled;
     uint64_t store_check_count;

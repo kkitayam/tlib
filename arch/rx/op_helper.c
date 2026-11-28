@@ -42,15 +42,27 @@ static uint32_t rx_next32(RXReader *r)
     return v;
 }
 
+/* A host callback may write PSW between accesses made by one instruction.
+ * Use the dispatch mode throughout execution, as the TCG path does. */
+static bool rx_instruction_user_mode(CPUState *env)
+{
+    return (env->interpreter_mode & PSW_PM) != 0;
+}
+
+static uint32_t *rx_instruction_sp(CPUState *env)
+{
+    return (env->interpreter_mode & PSW_U) ? &env->usp : &env->isp;
+}
+
 static uint32_t rx_get_r(CPUState *env, int n)
 {
-    return (n == 0) ? rx_get_active_sp(env) : env->regs[n];
+    return (n == 0) ? *rx_instruction_sp(env) : env->regs[n];
 }
 
 static void rx_set_r(CPUState *env, int n, uint32_t value)
 {
     if(n == 0) {
-        rx_set_active_sp(env, value);
+        *rx_instruction_sp(env) = value;
     } else {
         env->regs[n] = value;
     }
@@ -63,7 +75,7 @@ static void rx_set_r(CPUState *env, int n, uint32_t value)
  * and the accessors below use the explicit-retaddr variants. */
 static inline uint8_t rx_ldub(CPUState *env, uint32_t addr)
 {
-    if(cpu_mmu_index(env) == MMU_USER_IDX) {
+    if(rx_instruction_user_mode(env)) {
         return ldub_user_inner(addr, rx_helper_retaddr);
     }
     return ldub_kernel_inner(addr, rx_helper_retaddr);
@@ -71,7 +83,7 @@ static inline uint8_t rx_ldub(CPUState *env, uint32_t addr)
 
 static inline uint16_t rx_lduw(CPUState *env, uint32_t addr)
 {
-    if(cpu_mmu_index(env) == MMU_USER_IDX) {
+    if(rx_instruction_user_mode(env)) {
         return lduw_user_inner(addr, rx_helper_retaddr);
     }
     return lduw_kernel_inner(addr, rx_helper_retaddr);
@@ -79,7 +91,7 @@ static inline uint16_t rx_lduw(CPUState *env, uint32_t addr)
 
 static inline uint32_t rx_ldl(CPUState *env, uint32_t addr)
 {
-    if(cpu_mmu_index(env) == MMU_USER_IDX) {
+    if(rx_instruction_user_mode(env)) {
         return ldl_user_inner(addr, rx_helper_retaddr);
     }
     return ldl_kernel_inner(addr, rx_helper_retaddr);
@@ -105,7 +117,7 @@ static uint32_t rx_software_interrupt(CPUState *env, uint32_t vector, uint32_t r
 
 static inline void rx_stb(CPUState *env, uint32_t addr, uint8_t value)
 {
-    if(cpu_mmu_index(env) == MMU_USER_IDX) {
+    if(rx_instruction_user_mode(env)) {
         stb_user_inner(addr, value, rx_helper_retaddr);
     } else {
         stb_kernel_inner(addr, value, rx_helper_retaddr);
@@ -114,7 +126,7 @@ static inline void rx_stb(CPUState *env, uint32_t addr, uint8_t value)
 
 static inline void rx_stw(CPUState *env, uint32_t addr, uint16_t value)
 {
-    if(cpu_mmu_index(env) == MMU_USER_IDX) {
+    if(rx_instruction_user_mode(env)) {
         stw_user_inner(addr, value, rx_helper_retaddr);
     } else {
         stw_kernel_inner(addr, value, rx_helper_retaddr);
@@ -123,7 +135,7 @@ static inline void rx_stw(CPUState *env, uint32_t addr, uint16_t value)
 
 static inline void rx_stl(CPUState *env, uint32_t addr, uint32_t value)
 {
-    if(cpu_mmu_index(env) == MMU_USER_IDX) {
+    if(rx_instruction_user_mode(env)) {
         stl_user_inner(addr, value, rx_helper_retaddr);
     } else {
         stl_kernel_inner(addr, value, rx_helper_retaddr);
@@ -558,8 +570,8 @@ static void rx_push(CPUState *env, int ex, uint32_t value)
     if(!ex) {
         return;
     }
-    sp = rx_get_active_sp(env) - 4;
-    rx_set_active_sp(env, sp);
+    sp = rx_get_r(env, 0) - 4;
+    rx_set_r(env, 0, sp);
     rx_stl(env, sp, value);
 }
 
@@ -570,8 +582,8 @@ static void rx_push_sized(CPUState *env, int ex, uint32_t value, int size)
     if(!ex) {
         return;
     }
-    sp = rx_get_active_sp(env) - 4;
-    rx_set_active_sp(env, sp);
+    sp = rx_get_r(env, 0) - 4;
+    rx_set_r(env, 0, sp);
     rx_stl(env, sp, value & rx_b2_mask[size]);
 }
 
@@ -582,9 +594,9 @@ static uint32_t rx_pop(CPUState *env, int ex)
     if(!ex) {
         return 0;
     }
-    sp = rx_get_active_sp(env);
+    sp = rx_get_r(env, 0);
     value = rx_ldl(env, sp);
-    rx_set_active_sp(env, sp + 4);
+    rx_set_r(env, 0, sp + 4);
     return value;
 }
 
@@ -608,12 +620,14 @@ static int rx_get_control_register(CPUState *env, int cr, uint32_t *value)
 
 static int rx_set_control_register(CPUState *env, int cr, uint32_t value)
 {
+    bool user = rx_instruction_user_mode(env);
+
     switch(cr & 0xf) {
         case 0x0: {
             uint32_t pm = env->psw & PSW_PM;
             value &= ~PSW_PM;
             value |= pm;
-            if(pm != 0) {
+            if(user) {
                 /* Writes to PM, I, U and IPL are ignored in user mode. */
                 value &= ~(PSW_I | PSW_U | PSW_IPL_MASK);
                 value |= env->psw & (PSW_I | PSW_U | PSW_IPL_MASK);
@@ -625,12 +639,12 @@ static int rx_set_control_register(CPUState *env, int cr, uint32_t value)
         case 0x2: env->usp = value; return 1;
         case 0x3: helper_rx_write_fpsw(env, value); return 1;
         case 0x4: env->cpen = value; return 1;
-        case 0x8: if(!(env->psw & PSW_PM)) env->bpsw = value; return 1;
-        case 0x9: if(!(env->psw & PSW_PM)) env->bpc = value; return 1;
-        case 0xa: if(!(env->psw & PSW_PM)) env->isp = value; return 1;
-        case 0xb: if(!(env->psw & PSW_PM)) env->fintv = value; return 1;
-        case 0xc: if(!(env->psw & PSW_PM)) env->intb = value; return 1;
-        case 0xd: if(!(env->psw & PSW_PM)) env->extb = value; return 1;
+        case 0x8: if(!user) env->bpsw = value; return 1;
+        case 0x9: if(!user) env->bpc = value; return 1;
+        case 0xa: if(!user) env->isp = value; return 1;
+        case 0xb: if(!user) env->fintv = value; return 1;
+        case 0xc: if(!user) env->intb = value; return 1;
+        case 0xd: if(!user) env->extb = value; return 1;
         default: return 0;
     }
 }
@@ -1537,7 +1551,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             if(b0 == 0x75 && opsel == 0x7) { /* MVTIPL */
                 uint32_t ipl = rx_next8(&r);
                 if(ex) {
-                    if(env->psw & PSW_PM) {
+                    if(rx_instruction_user_mode(env)) {
                         rx_raise_privileged(env);
                     }
                     env->psw = (env->psw & ~PSW_IPL_MASK) | ((ipl & 0xf) << PSW_IPL_SHIFT);
@@ -1704,14 +1718,14 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
             if((b1 & 0xf0) == 0xa0) {
                 uint32_t bit = rx_psw_flag_bit(b1);
-                if(ex && !((env->psw & PSW_PM) && (bit & (PSW_I | PSW_U)))) {
+                if(ex && !(rx_instruction_user_mode(env) && (bit & (PSW_I | PSW_U)))) {
                     env->psw |= bit;
                 }
                 break;
             }
             if((b1 & 0xf0) == 0xb0) {
                 uint32_t bit = rx_psw_flag_bit(b1);
-                if(ex && !((env->psw & PSW_PM) && (bit & (PSW_I | PSW_U)))) {
+                if(ex && !(rx_instruction_user_mode(env) && (bit & (PSW_I | PSW_U)))) {
                     env->psw &= ~bit;
                 }
                 break;
@@ -1725,7 +1739,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 case 0x93: rx_do_satr(env, ex); break;
                 case 0x94: /* RTFI */
                     if(ex) {
-                        if(env->psw & PSW_PM) {
+                        if(rx_instruction_user_mode(env)) {
                             rx_raise_privileged(env);
                         }
                         env->psw = env->bpsw;
@@ -1741,7 +1755,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     if(ex) {
                         uint32_t new_pc;
                         uint32_t new_psw;
-                        if(env->psw & PSW_PM) {
+                        if(rx_instruction_user_mode(env)) {
                             rx_raise_privileged(env);
                         }
                         new_pc = rx_pop(env, ex);
@@ -1757,7 +1771,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     break;
                 case 0x96: /* WAIT */
                     if(ex) {
-                        if(env->psw & PSW_PM) {
+                        if(rx_instruction_user_mode(env)) {
                             rx_raise_privileged(env);
                         }
                         /* The manual makes WAIT enable interrupts before the
@@ -2274,7 +2288,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 b2 = rx_next8(&r);
                 sub = (b2 >> 4) & 0xf;
                 /* SAVE and RSTR are privileged instructions in RXv3. */
-                if(ex && (env->psw & PSW_PM)) {
+                if(ex && rx_instruction_user_mode(env)) {
                     rx_raise_privileged(env);
                 }
                 if(sub == 0xc || sub == 0xd) {
@@ -2595,7 +2609,10 @@ done:
 
 int rx_insn_length(CPUState *env, uint32_t pc)
 {
+    uint32_t saved_mode = env->interpreter_mode;
+    env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
     int length = rx_execute(env, pc, 0);
+    env->interpreter_mode = saved_mode;
     return length > 0 ? length : 1;
 }
 
@@ -2604,6 +2621,7 @@ void helper_rx_exec(CPUState *env, target_ulong pc)
     int result;
 
     rx_helper_retaddr = GETPC_INTERNAL();
+    env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
     result = rx_execute(env, pc, 1);
     if(result < 0) {
         env->exception_index = EXCP_RX_ILLEGAL_INSTRUCTION;
