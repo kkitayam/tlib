@@ -402,16 +402,6 @@ static void gen_bit_cond_value(TCGv value, int bit, int cond)
     }
 }
 
-static void gen_bit_cond(int bit, int cond, int reg)
-{
-    TCGv value = tcg_temp_new();
-    gen_read_reg(value, reg);
-    gen_bit_cond_value(value, bit, cond);
-    gen_write_reg(reg, value);
-    tcg_temp_free(value);
-}
-
-
 /*
  * Instruction decode cursor.  The layout mirrors the interpreter's RXReader
  * so that the two decoders can be compared case by case.
@@ -1981,14 +1971,11 @@ static bool gen_extended_0xfd(RXDecode *d)
         return false;
     }
 
-    /* BN0T #imm:5, Rn */
+    /* BMCnd/BNOT #imm:5, Rn */
     if(b1 >= 0xe0) {
         uint8_t b2 = rx_next8(d);
 
-        if((b2 & 0xf0) != 0xf0) {
-            return false;
-        }
-        gen_bit_cond(b1 & 0x1f, 15, b2 & 15);
+        gen_bit_cond_value(gen_reg(b2 & 15), b1 & 0x1f, b2 >> 4);
         return true;
     }
 
