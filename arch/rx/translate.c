@@ -2374,6 +2374,11 @@ void gen_block_header_arch_action(TranslationBlock *tb)
 int gen_intermediate_code(CPUState *env, DisasContextBase *base)
 {
     DisasContext *dc = (DisasContext *)base;
+    /* The next dispatch checks the mode at a TB boundary. Emit this check
+     * only when the preceding memory access has a successor in this TB. */
+    if(dc->has_load || dc->has_store) {
+        gen_exit_on_mode_change(base->tb, base->pc, base->tb->icount - 1);
+    }
     dc->has_load = false;
     dc->has_store = false;
     tcg_gen_insn_start(base->pc);
@@ -2417,11 +2422,6 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         }
         gen_set_label(done);
         tcg_temp_free_i32(dc->store_flags);
-    }
-
-    if((dc->has_load || dc->has_store) && base->is_jmp == DISAS_NEXT &&
-       !dc->stop_after_instruction && !env->singlestep_enabled) {
-        gen_exit_on_mode_change(base->tb, base->pc, base->tb->icount);
     }
 
     if(env->singlestep_enabled) {
