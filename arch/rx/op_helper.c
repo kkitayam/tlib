@@ -774,9 +774,10 @@ static void rx_do_scmpu(CPUState *env, int ex)
     }
 }
 
-static void rx_do_smovu(CPUState *env, int ex)
+static void rx_do_smov(CPUState *env, int ex, bool backward, bool stop_at_zero)
 {
     uint32_t r1, r2, count;
+    uint32_t step = backward ? UINT32_MAX : 1;
 
     if(!ex) {
         return;
@@ -786,54 +787,14 @@ static void rx_do_smovu(CPUState *env, int ex)
     count = rx_get_r(env, 3);
 
     while(count != 0) {
-        uint8_t b = rx_ldub(env, r2++);
-        rx_stb(env, r1++, b);
+        uint8_t value = rx_ldub(env, r2);
+        rx_stb(env, r1, value);
+        r1 += step;
+        r2 += step;
         count--;
-        if(b == 0) {
+        if(stop_at_zero && value == 0) {
             break;
         }
-    }
-    rx_set_r(env, 1, r1);
-    rx_set_r(env, 2, r2);
-    rx_set_r(env, 3, count);
-}
-
-static void rx_do_smovb(CPUState *env, int ex)
-{
-    uint32_t r1, r2, count;
-
-    if(!ex) {
-        return;
-    }
-    r1 = rx_get_r(env, 1);
-    r2 = rx_get_r(env, 2);
-    count = rx_get_r(env, 3);
-
-    while(count != 0) {
-        uint8_t b = rx_ldub(env, r2--);
-        rx_stb(env, r1--, b);
-        count--;
-    }
-    rx_set_r(env, 1, r1);
-    rx_set_r(env, 2, r2);
-    rx_set_r(env, 3, count);
-}
-
-static void rx_do_smovf(CPUState *env, int ex)
-{
-    uint32_t r1, r2, count;
-
-    if(!ex) {
-        return;
-    }
-    r1 = rx_get_r(env, 1);
-    r2 = rx_get_r(env, 2);
-    count = rx_get_r(env, 3);
-
-    while(count != 0) {
-        uint8_t b = rx_ldub(env, r2++);
-        rx_stb(env, r1++, b);
-        count--;
     }
     rx_set_r(env, 1, r1);
     rx_set_r(env, 2, r2);
@@ -1668,9 +1629,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
             switch(b1) {
                 case 0x83: rx_do_scmpu(env, ex); break;
-                case 0x87: rx_do_smovu(env, ex); break;
-                case 0x8b: rx_do_smovb(env, ex); break;
-                case 0x8f: rx_do_smovf(env, ex); break;
+                case 0x87: rx_do_smov(env, ex, false, true); break;
+                case 0x8b: rx_do_smov(env, ex, true, false); break;
+                case 0x8f: rx_do_smov(env, ex, false, false); break;
                 case 0x93: rx_do_satr(env, ex); break;
                 case 0x94: /* RTFI */
                     if(ex) {
