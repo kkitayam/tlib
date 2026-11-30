@@ -430,7 +430,7 @@ static uint32_t rx_imm(RXDecode *d, int im)
  * when the immediate width matches the destination width). */
 static uint32_t rx_imm_ext(RXDecode *d, int im, bool sign_extend)
 {
-    int bytes = im == 0 ? 4 : im;
+    int bytes = im == 0 ? 4 : im == 1 ? 1 : im == 2 ? 2 : 3;
     uint32_t value = 0;
 
     for(int i = 0; i < bytes; i++) {
@@ -844,14 +844,19 @@ static void gen_branch(RXDecode *d, uint8_t opcode)
     int32_t displacement;
     int cond = rx_branch_condition(opcode);
 
-    if(opcode == 0x04) {
-        displacement = (int32_t)rx_imm(d, 3);
-    } else if(opcode >= 0x08 && opcode <= 0x1f) {
-        displacement = rx_branch_short_displacement(opcode);
-    } else if(opcode >= 0x20 && opcode <= 0x2f) {
-        displacement = (int8_t)rx_next8(d);
-    } else {
-        displacement = (int16_t)rx_next16(d);
+    switch(rx_branch_displacement_kind(opcode)) {
+        case RX_BRANCH_DISP_LONG:
+            displacement = (int32_t)rx_imm(d, 3);
+            break;
+        case RX_BRANCH_DISP_SHORT:
+            displacement = rx_branch_short_displacement(opcode);
+            break;
+        case RX_BRANCH_DISP_BYTE:
+            displacement = (int8_t)rx_next8(d);
+            break;
+        default:
+            displacement = (int16_t)rx_next16(d);
+            break;
     }
 
     if(cond == 14) {
@@ -1335,20 +1340,18 @@ static void gen_flag(RXDecode *d, uint8_t b1)
 static bool gen_memory_bit(RXDecode *d, uint8_t b0)
 {
     uint8_t b1 = rx_next8(d);
-    int bit = b1 & 7;
-    int rdst = b1 >> 4;
-    int sd = b0 & 3;
+    RXMemoryBitFields fields = rx_decode_memory_bit_fields(b0, b1);
     TCGv mask, value, address;
 
-    if(b0 >= 0xf4 && b0 <= 0xf6 && (b1 & 15) >= 8 && (b1 & 15) <= 10) {
-        int size = 1 << ((b1 & 15) - 8);
+    if(fields.push_alias) {
+        int size = fields.push_size;
         TCGv stack = tcg_temp_new();
-        uint32_t displacement = rx_disp(d, sd, size);
+        uint32_t displacement = rx_disp(d, fields.displacement_mode, size);
 
         value = tcg_temp_new();
         address = tcg_temp_new();
         rx_sync_pc(d);
-        gen_address_reg(address, b1 >> 4, displacement);
+        gen_address_reg(address, fields.destination_reg, displacement);
         gen_load_mem(value, address, size, false, d->base->mem_idx);
         gen_read_reg(stack, 0);
         tcg_gen_subi_tl(stack, stack, 4);
@@ -1364,22 +1367,22 @@ static bool gen_memory_bit(RXDecode *d, uint8_t b0)
         tcg_temp_free(value);
         return true;
     }
-    if(sd == 3) {
+    if(fields.displacement_mode == 3) {
         return false;
     }
 
-    mask = tcg_const_tl(1u << bit);
+    mask = tcg_const_tl(1u << fields.bit_index);
     value = tcg_temp_new();
     address = tcg_temp_new();
     {
-        uint32_t displacement = rx_disp(d, sd, 1);
+        uint32_t displacement = rx_disp(d, fields.displacement_mode, 1);
 
         rx_sync_pc(d);
-        gen_address_reg(address, rdst, displacement);
+        gen_address_reg(address, fields.destination_reg, displacement);
     }
     gen_load_mem(value, address, 1, false, d->base->mem_idx);
-    if(b0 < 0xf4) {
-        if(b1 & 8) {
+    if(!fields.is_test) {
+        if(fields.clear) {
             tcg_gen_andc_tl(value, value, mask);
         } else {
             tcg_gen_or_tl(value, value, mask);
@@ -1398,40 +1401,33 @@ static bool gen_memory_bit(RXDecode *d, uint8_t b0)
 /* 0xF8-0xFB: MOV #imm, <dst>. */
 static bool gen_mov_imm(RXDecode *d, uint8_t b0)
 {
-    int sd = b0 & 3;
     uint8_t b1 = rx_next8(d);
-    int rdst = b1 >> 4;
-    int im = (b1 >> 2) & 3;
-    int sz = b1 & 3;
-    int size;
+    RXMovImmediateFields fields = rx_decode_mov_immediate_fields(b0, b1);
     uint32_t displacement = 0;
     uint32_t raw;
-    bool zero_extend;
     TCGv value;
 
-    if(sz == 3) {
+    if(!fields.valid) {
         return false;
     }
-    size = 1 << sz;
-    if(sd != 3) {
-        displacement = rx_disp(d, sd, size);
+    if(fields.destination_mode != 3) {
+        displacement = rx_disp(d, fields.destination_mode, fields.size);
     }
-    zero_extend = (im == 1 && sz == 0) || (im == 2 && sz == 1) || (im == 0 && sz == 2);
-    raw = rx_imm_ext(d, im, !zero_extend);
+    raw = rx_imm_ext(d, fields.immediate_kind, !fields.zero_extend);
     value = tcg_const_tl(raw);
-    if(sd == 3) {
+    if(fields.destination_mode == 3) {
         TCGv result = tcg_temp_new();
 
         tcg_gen_mov_tl(result, value);
-        gen_apply_size(result, size, true);
-        gen_write_reg(rdst, result);
+        gen_apply_size(result, fields.size, true);
+        gen_write_reg(fields.destination_reg, result);
         tcg_temp_free(result);
     } else {
         TCGv address = tcg_temp_new();
 
         rx_sync_pc(d);
-        gen_address_reg(address, rdst, displacement);
-        gen_store_mem(d->base, value, address, size);
+        gen_address_reg(address, fields.destination_reg, displacement);
+        gen_store_mem(d->base, value, address, fields.size);
         tcg_temp_free(address);
     }
     tcg_temp_free(value);

@@ -229,6 +229,117 @@ static inline RXThreeRegFields rx_decode_three_reg_fields(uint8_t first,
 }
 
 
+
+typedef struct {
+    uint8_t destination_mode;
+    uint8_t destination_reg;
+    uint8_t immediate_kind;
+    uint8_t size_code;
+    uint8_t size;
+    bool valid;
+    bool zero_extend;
+} RXMovImmediateFields;
+
+static inline RXMovImmediateFields rx_decode_mov_immediate_fields(uint8_t opcode,
+                                                                   uint8_t operands)
+{
+    unsigned immediate_kind = (operands >> 2) & 3;
+    unsigned size_code = operands & 3;
+    RXMovImmediateFields fields = {
+        .destination_mode = opcode & 3,
+        .destination_reg = operands >> 4,
+        .immediate_kind = immediate_kind,
+        .size_code = size_code,
+        .size = 1u << size_code,
+        .valid = size_code != 3,
+        .zero_extend = (immediate_kind == 1 && size_code == 0) ||
+                       (immediate_kind == 2 && size_code == 1) ||
+                       (immediate_kind == 0 && size_code == 2)
+    };
+    return fields;
+}
+
+typedef struct {
+    uint8_t bit_index;
+    uint8_t destination_reg;
+    uint8_t displacement_mode;
+    uint8_t push_size;
+    bool is_test;
+    bool clear;
+    bool push_alias;
+} RXMemoryBitFields;
+
+static inline RXMemoryBitFields rx_decode_memory_bit_fields(uint8_t opcode,
+                                                             uint8_t operands)
+{
+    unsigned operand_low = operands & 15;
+    bool push_alias = opcode >= 0xf4 && opcode <= 0xf6 &&
+                      operand_low >= 8 && operand_low <= 10;
+    RXMemoryBitFields fields = {
+        .bit_index = operands & 7,
+        .destination_reg = operands >> 4,
+        .displacement_mode = opcode & 3,
+        .push_size = push_alias ? 1u << (operand_low - 8) : 0,
+        .is_test = opcode >= 0xf4,
+        .clear = (operands & 8) != 0,
+        .push_alias = push_alias
+    };
+    return fields;
+}
+
+typedef struct {
+    uint8_t operation;
+    uint8_t source_mode;
+    uint8_t source_reg;
+    uint8_t destination_reg;
+    uint8_t condition;
+    uint8_t bit_index;
+    uint8_t size_code;
+} RXFCFields;
+
+static inline RXFCFields rx_decode_fc_fields(uint8_t opcode, uint8_t operands)
+{
+    RXFCFields fields = {
+        .operation = opcode >> 2,
+        .source_mode = opcode & 3,
+        .source_reg = operands >> 4,
+        .destination_reg = operands & 15,
+        .condition = operands & 15,
+        .bit_index = (opcode >> 2) & 7,
+        .size_code = (opcode >> 2) & 3
+    };
+    return fields;
+}
+
+typedef struct {
+    uint8_t group;
+    uint8_t reg;
+} RXUnaryFields;
+
+static inline RXUnaryFields rx_decode_unary_fields(uint8_t operand)
+{
+    RXUnaryFields fields = {
+        .group = operand >> 4,
+        .reg = operand & 15
+    };
+    return fields;
+}
+
+typedef enum {
+    RX_BRANCH_DISP_LONG,
+    RX_BRANCH_DISP_SHORT,
+    RX_BRANCH_DISP_BYTE,
+    RX_BRANCH_DISP_WORD
+} RXBranchDisplacementKind;
+
+static inline RXBranchDisplacementKind rx_branch_displacement_kind(uint8_t opcode)
+{
+    if(opcode == 0x04 || opcode == 0x05) return RX_BRANCH_DISP_LONG;
+    if(opcode >= 0x08 && opcode <= 0x1f) return RX_BRANCH_DISP_SHORT;
+    if(opcode >= 0x20 && opcode <= 0x2f) return RX_BRANCH_DISP_BYTE;
+    return RX_BRANCH_DISP_WORD;
+}
+
 static inline bool rx_is_branch_opcode(uint8_t opcode)
 {
     return opcode == 0x04 || opcode == 0x05 ||

@@ -1167,14 +1167,19 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         int32_t displacement;
         int condition = rx_branch_condition(b0);
 
-        if(b0 == 0x04 || b0 == 0x05) {
-            displacement = (int32_t)rx_read_imm(&r, 3);
-        } else if(b0 >= 0x08 && b0 <= 0x1f) {
-            displacement = rx_branch_short_displacement(b0);
-        } else if(b0 >= 0x20 && b0 <= 0x2f) {
-            displacement = (int8_t)rx_next8(&r);
-        } else {
-            displacement = (int16_t)rx_next16(&r);
+        switch(rx_branch_displacement_kind(b0)) {
+            case RX_BRANCH_DISP_LONG:
+                displacement = (int32_t)rx_read_imm(&r, 3);
+                break;
+            case RX_BRANCH_DISP_SHORT:
+                displacement = rx_branch_short_displacement(b0);
+                break;
+            case RX_BRANCH_DISP_BYTE:
+                displacement = (int8_t)rx_next8(&r);
+                break;
+            default:
+                displacement = (int16_t)rx_next16(&r);
+                break;
         }
 
         if(rx_branch_is_subroutine(b0)) {
@@ -1735,75 +1740,72 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         case 0xf0: case 0xf1: case 0xf2: case 0xf3:
         case 0xf4: case 0xf5: case 0xf6: case 0xf7: { /* bit ops on memory */
             uint8_t b1 = rx_next8(&r);
-            int bit = b1 & 7;
-            int rdst = (b1 >> 4) & 0xf;
-            int sd = b0 & 3;
+            RXMemoryBitFields fields = rx_decode_memory_bit_fields(b0, b1);
 
-            if(b0 >= 0xf4 && b0 <= 0xf6 && (b1 & 0xf) >= 0x8 && (b1 & 0xf) <= 0xa) {
-                int psize = 1 << ((b1 & 0xf) - 8);
-                int base_reg = (b1 >> 4) & 0xf;
-                uint32_t address = rx_disp_address(&r, sd, base_reg, psize);
-                rx_push_sized(env, ex, rx_read_mem(env, ex, address, psize, 0), psize);
+            if(fields.push_alias) {
+                uint32_t address = rx_disp_address(&r, fields.displacement_mode,
+                                                   fields.destination_reg, fields.push_size);
+                rx_push_sized(env, ex,
+                              rx_read_mem(env, ex, address, fields.push_size, 0),
+                              fields.push_size);
                 break;
             }
 
-            if(sd == 3) {
+            if(fields.displacement_mode == 3) {
                 result = -1;
                 goto done;
             }
 
             {
-                uint32_t address = rx_disp_address(&r, sd, rdst, 1);
+                uint32_t address = rx_disp_address(&r, fields.displacement_mode,
+                                                   fields.destination_reg, 1);
                 uint32_t val = rx_read_mem(env, ex, address, 1, 0);
-                if(b0 < 0xf4) {
-                    int set = ((b1 >> 3) & 1) == 0;
-                    uint32_t v = set ? (val | (1u << bit)) : (val & ~(1u << bit));
+                if(!fields.is_test) {
+                    uint32_t mask = 1u << fields.bit_index;
+                    uint32_t v = fields.clear ? (val & ~mask) : (val | mask);
                     rx_write_mem(env, ex, address, 1, v);
                 } else {
-                    uint32_t umb = val & (1u << bit);
-                    rx_set_zc(env, ex, umb == 0, umb != 0);
+                    uint32_t bit = val & (1u << fields.bit_index);
+                    rx_set_zc(env, ex, bit == 0, bit != 0);
                 }
             }
             break;
         }
 
         case 0xf8: case 0xf9: case 0xfa: case 0xfb: { /* MOV #imm, <dst> */
-            int sd = b0 & 3;
             uint8_t b1 = rx_next8(&r);
-            int rdst = (b1 >> 4) & 0xf;
-            int im = (b1 >> 2) & 3;
-            int sz = b1 & 3;
-            int size;
+            RXMovImmediateFields fields = rx_decode_mov_immediate_fields(b0, b1);
             uint32_t addr = 0;
             uint32_t raw;
-            int imm_bits;
-            int zero_extend;
             uint32_t value;
 
-            if(sz == 3) {
+            if(!fields.valid) {
                 result = -1;
                 goto done;
             }
-            size = 1 << sz;
-            if(sd != 3) {
-                addr = rx_disp_address(&r, sd, rdst, size);
+            if(fields.destination_mode != 3) {
+                addr = rx_disp_address(&r, fields.destination_mode,
+                                       fields.destination_reg, fields.size);
             }
 
-            switch(im) {
+            switch(fields.immediate_kind) {
                 case 0: raw = rx_next32(&r); break;
                 case 1: raw = rx_next8(&r); break;
                 case 2: raw = rx_next16(&r); break;
-                default: raw = (uint32_t)rx_next8(&r) | ((uint32_t)rx_next8(&r) << 8) | ((uint32_t)rx_next8(&r) << 16); break;
+                default: raw = (uint32_t)rx_next8(&r) |
+                               ((uint32_t)rx_next8(&r) << 8) |
+                               ((uint32_t)rx_next8(&r) << 16); break;
             }
 
-            imm_bits = (im == 0) ? 32 : ((im == 1) ? 8 : ((im == 2) ? 16 : 24));
-            zero_extend = (im == 1 && sz == 0) || (im == 2 && sz == 1) || (im == 0 && sz == 2);
-            value = zero_extend ? raw : (uint32_t)((int32_t)(raw << (32 - imm_bits)) >> (32 - imm_bits));
-
-            if(sd == 3) {
-                SETR(rdst, rx_apply_size(value, size, 1));
+            value = fields.zero_extend ? raw :
+                    rx_sign_extend(raw, fields.immediate_kind == 0 ? 4 :
+                                        fields.immediate_kind == 1 ? 1 :
+                                        fields.immediate_kind == 2 ? 2 : 3);
+            if(fields.destination_mode == 3) {
+                SETR(fields.destination_reg,
+                     rx_apply_size(value, fields.size, 1));
             } else {
-                rx_write_mem(env, ex, addr, size, value);
+                rx_write_mem(env, ex, addr, fields.size, value);
             }
             break;
         }
