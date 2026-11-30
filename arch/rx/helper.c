@@ -320,35 +320,26 @@ void rx_interrupt_return(CPUState *env)
     }
 }
 
-/* Build the exception frame and enter the handler. new_psw is supplied by the
- * caller because interrupts update PSW.IPL while exceptions do not. */
-static void rx_enter_interrupt(CPUState *env, uint32_t id, uint32_t handler, uint32_t new_psw)
+/* Enter an exception/interrupt handler. Fast entry (RXv2 manual 5.5.7)
+ * saves PC/PSW to BPC/BPSW; normal entry pushes them on the interrupt stack.
+ * new_psw is supplied by the caller because interrupts update PSW.IPL while
+ * exceptions do not. */
+static void rx_enter_interrupt(CPUState *env, uint32_t id, uint32_t handler,
+                               uint32_t new_psw, bool fast)
 {
-    uint32_t old_psw = env->psw;
-    stl_phys(env->isp - 4, old_psw);
-    stl_phys(env->isp - 8, env->pc);
-    env->isp -= 8;
+    if(fast) {
+        env->bpsw = env->psw;
+        env->bpc = env->pc;
+    } else {
+        stl_phys(env->isp - 4, env->psw);
+        stl_phys(env->isp - 8, env->pc);
+        env->isp -= 8;
+    }
     env->psw = new_psw;
     env->pc = handler;
     env->exception_index = -1;
     env->wfi = 0;
-    /* The begin hook observes the completed entry state (PC, PSW, ISP). */
-    rx_interrupt_begin(env, id);
-}
-
-/* Fast interrupt entry (RXv2 manual 5.5.7): PC and PSW go to BPC and BPSW,
- * nothing is pushed on the stack, and the handler address comes from FINTV. */
-static void rx_enter_fast_interrupt(CPUState *env, uint32_t id, uint32_t handler, uint32_t new_psw)
-{
-    uint32_t old_psw = env->psw;
-
-    env->bpsw = old_psw;
-    env->bpc = env->pc;
-    env->psw = new_psw;
-    env->pc = handler;
-    env->exception_index = -1;
-    env->wfi = 0;
-    /* The begin hook observes the completed entry state (BPC, BPSW, PC). */
+    /* The begin hook observes the completed entry state. */
     rx_interrupt_begin(env, id);
 }
 
@@ -381,7 +372,7 @@ int process_interrupt(int interrupt_request, CPUState *env)
         pthread_mutex_unlock(&env->interrupt_lock);
         handler = ldl_phys(env->extb + RX_NMI_VECTOR_OFFSET);
         new_psw = (env->psw & ~(PSW_I | PSW_U | PSW_PM | PSW_IPL_MASK)) | PSW_IPL_MASK;
-        rx_enter_interrupt(env, RX_HOOK_NMI, handler, new_psw);
+        rx_enter_interrupt(env, RX_HOOK_NMI, handler, new_psw, false);
         return 1;
     }
 
@@ -411,7 +402,7 @@ int process_interrupt(int interrupt_request, CPUState *env)
     if(fast) {
         new_psw = (env->psw & ~(PSW_I | PSW_U | PSW_PM | PSW_IPL_MASK)) |
                   (priority << PSW_IPL_SHIFT);
-        rx_enter_fast_interrupt(env, (uint32_t)vector, env->fintv, new_psw);
+        rx_enter_interrupt(env, (uint32_t)vector, env->fintv, new_psw, true);
         tlib_rx_acknowledge_interrupt((uint32_t)vector, 1, generation);
         return 1;
     }
@@ -420,7 +411,7 @@ int process_interrupt(int interrupt_request, CPUState *env)
     new_psw = (env->psw & ~(PSW_I | PSW_U | PSW_PM | PSW_IPL_MASK)) |
               (priority << PSW_IPL_SHIFT);
 
-    rx_enter_interrupt(env, (uint32_t)vector, handler, new_psw);
+    rx_enter_interrupt(env, (uint32_t)vector, handler, new_psw, false);
     tlib_rx_acknowledge_interrupt((uint32_t)vector, 0, generation);
     return 1;
 }
@@ -542,5 +533,6 @@ void do_interrupt(CPUState *env)
     /* Interrupt/exception entry: PSW.I, PSW.U and PSW.PM are cleared and the
      * old PSW and the return PC are pushed on the interrupt stack. The return
      * PC ends up at the lower address so that RTE can pop PC first. */
-    rx_enter_interrupt(env, RX_HOOK_EXCEPTION_BASE + vector, handler, env->psw & ~(PSW_I | PSW_U | PSW_PM));
+    rx_enter_interrupt(env, RX_HOOK_EXCEPTION_BASE + vector, handler,
+                        env->psw & ~(PSW_I | PSW_U | PSW_PM), false);
 }
