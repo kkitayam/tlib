@@ -741,6 +741,11 @@ target_ulong helper_rx_dsp_mvfac(CPUState *env, target_ulong select, target_ulon
 /* String instructions                                                       */
 /* ------------------------------------------------------------------------- */
 
+static void rx_set_string_compare_flags(CPUState *env, int ex, uint32_t left, uint32_t right)
+{
+    rx_set_zc(env, ex, left == right, left >= right);
+}
+
 static void rx_do_scmpu(CPUState *env, int ex)
 {
     uint32_t r1, r2, count;
@@ -767,11 +772,7 @@ static void rx_do_scmpu(CPUState *env, int ex)
     rx_set_r(env, 1, r1);
     rx_set_r(env, 2, r2);
     rx_set_r(env, 3, count);
-    if(uma == umb) {
-        rx_set_zc(env, ex, 1, 1);
-    } else {
-        rx_set_zc(env, ex, 0, uma >= umb);
-    }
+    rx_set_string_compare_flags(env, ex, uma, umb);
 }
 
 static void rx_do_smov(CPUState *env, int ex, bool backward, bool stop_at_zero)
