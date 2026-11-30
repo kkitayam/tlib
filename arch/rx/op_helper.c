@@ -301,6 +301,40 @@ static uint32_t rx_do_sub(CPUState *env, int ex, uint32_t dst, uint32_t src, int
     return (uint32_t)ll;
 }
 
+#define RX_ALU_VALUE_TYPE uint32_t
+#define RX_ALU_CONTEXT_TYPE CPUState *
+#define RX_ALU_FUNCTION rx_do_alu_values
+#define RX_ALU_INIT() 0u
+#define RX_ALU_SUB(result, dst, src) \
+    ((result) = rx_do_sub(context, ex, (dst), (src), 0))
+#define RX_ALU_ADD(result, dst, src) \
+    ((result) = rx_do_add(context, ex, (dst), (src), 0))
+#define RX_ALU_MUL(result, dst, src) ((result) = (dst) * (src))
+#define RX_ALU_AND(result, dst, src) do { \
+    (result) = (dst) & (src); \
+    rx_set_sz(context, ex, (result), 4); \
+} while(0)
+#define RX_ALU_OR(result, dst, src) do { \
+    (result) = (dst) | (src); \
+    rx_set_sz(context, ex, (result), 4); \
+} while(0)
+#define RX_ALU_XOR(result, dst, src) do { \
+    (result) = (dst) ^ (src); \
+    rx_set_sz(context, ex, (result), 4); \
+} while(0)
+#include "rx-alu-template.inc"
+#undef RX_ALU_XOR
+#undef RX_ALU_OR
+#undef RX_ALU_AND
+#undef RX_ALU_MUL
+#undef RX_ALU_ADD
+#undef RX_ALU_SUB
+#undef RX_ALU_INIT
+#undef RX_ALU_FUNCTION
+#undef RX_ALU_CONTEXT_TYPE
+#undef RX_ALU_VALUE_TYPE
+
+
 static void rx_do_div(CPUState *env, int ex, int rd, uint32_t src, int is_signed)
 {
     uint32_t dst = rx_get_r(env, rd);
@@ -1040,23 +1074,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             int size = (ss == 3) ? 4 : 1;
             uint32_t src = rx_disp_load(&r, ex, ss, rsrc, size, ss == 3);
             uint32_t dst = GETR(rdst);
-            switch(ooo) {
-                case 0: SETR(rdst, rx_do_sub(env, ex, dst, src, 0)); break;
-                case 1: rx_do_sub(env, ex, dst, src, 0); break;
-                case 2: SETR(rdst, rx_do_add(env, ex, dst, src, 0)); break;
-                case 3: SETR(rdst, dst * src); break;
-                case 4: {
-                    uint32_t v = dst & src;
-                    SETR(rdst, v);
-                    rx_set_sz(env, ex, v, 4);
-                    break;
-                }
-                default: {
-                    uint32_t v = dst | src;
-                    SETR(rdst, v);
-                    rx_set_sz(env, ex, v, 4);
-                    break;
-                }
+            uint32_t value = rx_do_alu_values(env, ex, ooo, dst, src);
+            if(ooo != 1) {
+                SETR(rdst, value);
             }
         }
         result = (int)r.off;
@@ -2416,27 +2436,10 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             uint32_t b = GETR(srcb);
 
             switch(op) {
-                case 0x0: SETR(rdst, rx_do_sub(env, ex, b, a, 0)); break;
-                case 0x2: SETR(rdst, rx_do_add(env, ex, b, a, 0)); break;
-                case 0x3: SETR(rdst, b * a); break;
-                case 0x4: {
-                    uint32_t v = b & a;
-                    SETR(rdst, v);
-                    rx_set_sz(env, ex, v, 4);
+                case 0x0: case 0x2: case 0x3:
+                case 0x4: case 0x5: case 0x6:
+                    SETR(rdst, rx_do_alu_values(env, ex, op, b, a));
                     break;
-                }
-                case 0x5: {
-                    uint32_t v = b | a;
-                    SETR(rdst, v);
-                    rx_set_sz(env, ex, v, 4);
-                    break;
-                }
-                case 0x6: {
-                    uint32_t v = b ^ a;
-                    SETR(rdst, v);
-                    rx_set_sz(env, ex, v, 4);
-                    break;
-                }
                 case 0x8: case 0xa: case 0xb: SETR(rdst, rx_fpu(env, op - 8, b, a)); break;
                 default:
                     result = -1;

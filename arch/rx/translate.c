@@ -79,42 +79,50 @@ static void gen_arithmetic_flags(TCGv dst, TCGv src, TCGv result, bool subtract)
     tcg_temp_free(flags);
 }
 
-static void gen_alu_values(int op, TCGv dst, TCGv src, TCGv result)
-{
-    switch(op) {
-        case 0:
-        case 1:
-            tcg_gen_sub_tl(result, dst, src);
-            gen_arithmetic_flags(dst, src, result, true);
-            break;
-        case 2:
-            tcg_gen_add_tl(result, dst, src);
-            gen_arithmetic_flags(dst, src, result, false);
-            break;
-        case 3:
-            tcg_gen_mul_tl(result, dst, src);
-            break;
-        case 4:
-            tcg_gen_and_tl(result, dst, src);
-            gen_sz_flags(result);
-            break;
-        case 5:
-            tcg_gen_or_tl(result, dst, src);
-            gen_sz_flags(result);
-            break;
-        case 6:
-            tcg_gen_xor_tl(result, dst, src);
-            gen_sz_flags(result);
-            break;
-    }
-}
+#define RX_ALU_VALUE_TYPE TCGv
+#define RX_ALU_CONTEXT_TYPE void *
+#define RX_ALU_FUNCTION gen_alu_values
+#define RX_ALU_INIT() tcg_temp_new()
+#define RX_ALU_SUB(result, dst, src) do { \
+    tcg_gen_sub_tl((result), (dst), (src)); \
+    gen_arithmetic_flags((dst), (src), (result), true); \
+} while(0)
+#define RX_ALU_ADD(result, dst, src) do { \
+    tcg_gen_add_tl((result), (dst), (src)); \
+    gen_arithmetic_flags((dst), (src), (result), false); \
+} while(0)
+#define RX_ALU_MUL(result, dst, src) tcg_gen_mul_tl((result), (dst), (src))
+#define RX_ALU_AND(result, dst, src) do { \
+    tcg_gen_and_tl((result), (dst), (src)); \
+    gen_sz_flags(result); \
+} while(0)
+#define RX_ALU_OR(result, dst, src) do { \
+    tcg_gen_or_tl((result), (dst), (src)); \
+    gen_sz_flags(result); \
+} while(0)
+#define RX_ALU_XOR(result, dst, src) do { \
+    tcg_gen_xor_tl((result), (dst), (src)); \
+    gen_sz_flags(result); \
+} while(0)
+#include "rx-alu-template.inc"
+#undef RX_ALU_XOR
+#undef RX_ALU_OR
+#undef RX_ALU_AND
+#undef RX_ALU_MUL
+#undef RX_ALU_ADD
+#undef RX_ALU_SUB
+#undef RX_ALU_INIT
+#undef RX_ALU_FUNCTION
+#undef RX_ALU_CONTEXT_TYPE
+#undef RX_ALU_VALUE_TYPE
+
 
 static void gen_alu(int op, int reg, TCGv src)
 {
     TCGv dst = tcg_temp_new();
-    TCGv result = tcg_temp_new();
+    TCGv result;
     gen_read_reg(dst, reg);
-    gen_alu_values(op, dst, src, result);
+    result = gen_alu_values(NULL, 0, op, dst, src);
     if(op != 1) {
         gen_write_reg(reg, result);
     }
@@ -1167,10 +1175,11 @@ static void gen_add_imm(RXDecode *d, uint8_t b0)
 {
     uint8_t b1 = rx_next8(d);
     uint32_t immediate = rx_imm(d, b0 & 3);
-    TCGv src = tcg_temp_new(), value = tcg_const_tl(immediate), result = tcg_temp_new();
+    TCGv src = tcg_temp_new(), value = tcg_const_tl(immediate);
+    TCGv result;
 
     gen_read_reg(src, b1 >> 4);
-    gen_alu_values(2, src, value, result);
+    result = gen_alu_values(NULL, 0, 2, src, value);
     gen_write_reg(b1 & 15, result);
     tcg_temp_free(result);
     tcg_temp_free(value);
@@ -2108,18 +2117,18 @@ static bool gen_three_reg(RXDecode *d)
     }
     a = tcg_temp_new();
     b = tcg_temp_new();
-    result = tcg_temp_new();
     gen_read_reg(a, srca);
     gen_read_reg(b, srcb);
     if(op == 8 || op == 10 || op == 11) {
         TCGv operation = tcg_const_tl(op - 8);
 
+        result = tcg_temp_new();
         rx_sync_pc(d);
         gen_helper_rx_fpu(result, cpu_env, operation, b, a);
         gen_write_reg(rdst, result);
         tcg_temp_free(operation);
     } else {
-        gen_alu_values(op, b, a, result);
+        result = gen_alu_values(NULL, 0, op, b, a);
         gen_write_reg(rdst, result);
     }
     tcg_temp_free(result);
