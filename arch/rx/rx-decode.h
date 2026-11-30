@@ -261,7 +261,7 @@ static inline RXAutoMoveFields rx_decode_auto_move_fields(uint8_t opcode)
         [0x08] = { RX_AUTO_MOVE_NORMAL, 1, true, false, true },
         [0x09] = { RX_AUTO_MOVE_NORMAL, 2, true, false, true },
         [0x0a] = { RX_AUTO_MOVE_NORMAL, 4, true, false, true },
-        [0x0b] = { RX_AUTO_MOVE_LINK_LOAD, 4, true, false, false },
+        [0x0f] = { RX_AUTO_MOVE_LINK_LOAD, 4, true, false, false },
         [0x0c] = { RX_AUTO_MOVE_NORMAL, 1, true, true, true },
         [0x0d] = { RX_AUTO_MOVE_NORMAL, 2, true, true, true },
         [0x0e] = { RX_AUTO_MOVE_NORMAL, 4, true, true, true },
