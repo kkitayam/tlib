@@ -2001,7 +2001,6 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     }
                     break;
                 }
-            }
 
             /* BMCnd/BNOT with immediate bit index. */
             if(rx_classify_fc_opcode(b1) == RX_FC_BMC) {
