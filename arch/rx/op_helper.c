@@ -323,7 +323,14 @@ static uint32_t rx_do_sub(CPUState *env, int ex, uint32_t dst, uint32_t src, int
     (result) = ~(src); \
     rx_set_sz(context, ex, (result), 4); \
 } while(0)
+#define RX_ALU_ABS(result, dst, src) do { \
+    int64_t absolute_value = (int32_t)(src); \
+    if(absolute_value < 0) absolute_value = -absolute_value; \
+    (result) = (uint32_t)absolute_value; \
+    rx_set_osz(context, ex, absolute_value, 4); \
+} while(0)
 #include "rx-alu-template.inc"
+#undef RX_ALU_ABS
 #undef RX_ALU_NOT
 #undef RX_ALU_XOR
 #undef RX_ALU_OR
@@ -1576,15 +1583,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 case 0x1:
                     SETR(lo, rx_do_alu_values(env, ex, 1, 0, GETR(lo)));
                     break;
-                case 0x2: { /* abs */
-                    int64_t sll = (int32_t)GETR(lo);
-                    if(sll < 0) {
-                        sll = -sll;
-                    }
-                    SETR(lo, (uint32_t)sll);
-                    rx_set_osz(env, ex, sll, 4);
+                case 0x2:
+                    SETR(lo, rx_do_alu_values(env, ex, 8, GETR(lo), GETR(lo)));
                     break;
-                }
                 case 0x3: /* sat */
                     if((env->psw & PSW_OVERFLOW) && (env->psw & PSW_SIGN)) {
                         SETR(lo, 0x7fffffffu);

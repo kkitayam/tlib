@@ -108,7 +108,20 @@ static void gen_arithmetic_flags(TCGv dst, TCGv src, TCGv result, bool subtract)
     tcg_gen_not_tl((result), (src)); \
     gen_sz_flags(result); \
 } while(0)
+#define RX_ALU_ABS(result, dst, src) do { \
+    TCGv abs_zero = tcg_const_tl(0), abs_overflow = tcg_temp_new(); \
+    tcg_gen_neg_tl((result), (src)); \
+    tcg_gen_movcond_tl(TCG_COND_LT, (result), (src), abs_zero, (result), (src)); \
+    tcg_gen_setcondi_tl(TCG_COND_EQ, abs_overflow, (src), INT32_MIN); \
+    tcg_gen_shli_tl(abs_overflow, abs_overflow, 3); \
+    tcg_gen_andi_tl(cpu_psw, cpu_psw, ~PSW_OVERFLOW); \
+    tcg_gen_or_tl(cpu_psw, cpu_psw, abs_overflow); \
+    gen_sz_flags(result); \
+    tcg_temp_free(abs_overflow); \
+    tcg_temp_free(abs_zero); \
+} while(0)
 #include "rx-alu-template.inc"
+#undef RX_ALU_ABS
 #undef RX_ALU_NOT
 #undef RX_ALU_XOR
 #undef RX_ALU_OR
@@ -265,15 +278,8 @@ static void gen_unary(int op, int src_reg, int dst_reg)
         tcg_temp_free(result);
         result = gen_alu_values(NULL, 0, 1, zero, src);
     } else if(op == 2) {
-        TCGv overflow = tcg_temp_new();
-        tcg_gen_neg_tl(result, src);
-        tcg_gen_movcond_tl(TCG_COND_LT, result, src, zero, result, src);
-        tcg_gen_setcondi_tl(TCG_COND_EQ, overflow, src, INT32_MIN);
-        tcg_gen_shli_tl(overflow, overflow, 3);
-        tcg_gen_andi_tl(cpu_psw, cpu_psw, ~PSW_OVERFLOW);
-        tcg_gen_or_tl(cpu_psw, cpu_psw, overflow);
-        gen_sz_flags(result);
-        tcg_temp_free(overflow);
+        tcg_temp_free(result);
+        result = gen_alu_values(NULL, 0, 8, src, src);
     } else {
         TCGv sign = tcg_temp_new(), overflow = tcg_temp_new();
         TCGv max = tcg_const_tl(INT32_MAX), min = tcg_const_tl(INT32_MIN);
