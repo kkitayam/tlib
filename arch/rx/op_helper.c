@@ -656,6 +656,7 @@ static int rx_set_control_register(CPUState *env, int cr, uint32_t value)
         case 0x2: env->usp = value; return 1;
         case 0x3: helper_rx_write_fpsw(env, value); return 1;
         case 0x4: env->cpen = value; return 1;
+        case 0xa: if(!user) env->isp = value; return 1;
         default: {
             int offset = rx_control_register_offset(cr);
 
