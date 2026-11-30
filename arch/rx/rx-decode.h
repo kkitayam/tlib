@@ -36,6 +36,7 @@ static inline uint32_t rx_sign_extend(uint32_t value, unsigned bytes)
         return value;
     }
     bits = bytes * 8;
+    value &= (1u << bits) - 1u;
     return (value ^ (1u << (bits - 1))) - (1u << (bits - 1));
 }
 
