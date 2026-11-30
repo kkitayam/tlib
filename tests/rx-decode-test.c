@@ -1,0 +1,208 @@
+#include <stdio.h>
+#include "rx-decode.h"
+
+#define CHECK(expr) do { \
+    if(!(expr)) { \
+        fprintf(stderr, "RX decode test failed at line %d: %s\n", __LINE__, #expr); \
+        return 1; \
+    } \
+} while(0)
+
+static bool reference_condition(uint32_t psw, unsigned condition)
+{
+    bool c = (psw & 1u) != 0;
+    bool z = (psw & 2u) != 0;
+    bool s = (psw & 4u) != 0;
+    bool o = (psw & 8u) != 0;
+
+    switch(condition & 15) {
+        case 0: return z;
+        case 1: return !z;
+        case 2: return c;
+        case 3: return !c;
+        case 4: return c && !z;
+        case 5: return !(c && !z);
+        case 6: return !s;
+        case 7: return s;
+        case 8: return !(s ^ o);
+        case 9: return s ^ o;
+        case 10: return !((s ^ o) || z);
+        case 11: return (s ^ o) || z;
+        case 12: return o;
+        case 13: return !o;
+        case 14: return true;
+        default: return false;
+    }
+}
+
+static int test_conditions(void)
+{
+    for(unsigned psw = 0; psw < 16; psw++) {
+        for(unsigned condition = 0; condition < 16; condition++) {
+            CHECK(rx_condition_true_bits(psw, condition) ==
+                  reference_condition(psw, condition));
+        }
+    }
+    return 0;
+}
+
+static int test_immediates(void)
+{
+    CHECK(rx_sign_extend(0x80, 1) == 0xffffff80u);
+    CHECK(rx_sign_extend(0xff, 1) == 0xffffffffu);
+    CHECK(rx_sign_extend(0x8000, 2) == 0xffff8000u);
+    CHECK(rx_sign_extend(0xffff, 2) == 0xffffffffu);
+    CHECK(rx_sign_extend(0x800000, 3) == 0xff800000u);
+    CHECK(rx_sign_extend(0xffffff, 3) == 0xffffffffu);
+    CHECK(rx_sign_extend(0x80000000u, 4) == 0x80000000u);
+    CHECK(rx_immediate_size(0) == 4);
+    CHECK(rx_immediate_size(1) == 1);
+    CHECK(rx_immediate_size(2) == 2);
+    CHECK(rx_immediate_size(3) == 3);
+
+    for(unsigned opcode = 0xf8; opcode <= 0xfb; opcode++) {
+        for(unsigned operand = 0; operand < 256; operand++) {
+            RXMovImmediateFields f = rx_decode_mov_immediate_fields(
+                (uint8_t)opcode, (uint8_t)operand);
+            unsigned im = (operand >> 2) & 3;
+            unsigned size = operand & 3;
+            bool zero_extend = (im == 1 && size == 0) ||
+                               (im == 2 && size == 1) ||
+                               (im == 0 && size == 2);
+            CHECK(f.destination_mode == (opcode & 3));
+            CHECK(f.destination_reg == (operand >> 4));
+            CHECK(f.immediate_kind == im);
+            CHECK(f.size_code == size);
+            CHECK(f.size == (1u << size));
+            CHECK(f.valid == (size != 3));
+            CHECK(f.zero_extend == zero_extend);
+        }
+    }
+    return 0;
+}
+
+static int test_memory_bit_fields(void)
+{
+    for(unsigned opcode = 0xf0; opcode <= 0xf7; opcode++) {
+        for(unsigned operand = 0; operand < 256; operand++) {
+            RXMemoryBitFields f = rx_decode_memory_bit_fields(
+                (uint8_t)opcode, (uint8_t)operand);
+            unsigned low = operand & 15;
+            bool push = opcode >= 0xf4 && opcode <= 0xf6 &&
+                        low >= 8 && low <= 10;
+            CHECK(f.bit_index == (operand & 7));
+            CHECK(f.destination_reg == (operand >> 4));
+            CHECK(f.displacement_mode == (opcode & 3));
+            CHECK(f.is_test == (opcode >= 0xf4));
+            CHECK(f.clear == ((operand & 8) != 0));
+            CHECK(f.push_alias == push);
+            CHECK(f.push_size == (push ? (1u << (low - 8)) : 0));
+        }
+    }
+    return 0;
+}
+
+static int test_fc_fields(void)
+{
+    for(unsigned opcode = 0; opcode < 256; opcode++) {
+        for(unsigned operand = 0; operand < 256; operand++) {
+            RXFCFields f = rx_decode_fc_fields((uint8_t)opcode, (uint8_t)operand);
+            CHECK(f.operation == (opcode >> 2));
+            CHECK(f.source_mode == (opcode & 3));
+            CHECK(f.source_reg == (operand >> 4));
+            CHECK(f.destination_reg == (operand & 15));
+            CHECK(f.condition == (operand & 15));
+            CHECK(f.bit_index == ((opcode >> 2) & 7));
+            CHECK(f.size_code == ((opcode >> 2) & 3));
+        }
+    }
+    CHECK(rx_classify_fc_opcode(0x60) == RX_FC_REGISTER_BIT);
+    CHECK(rx_classify_fc_opcode(0x40) == RX_FC_XCHG);
+    CHECK(rx_classify_fc_opcode(0xd0) == RX_FC_SC);
+    CHECK(rx_classify_fc_opcode(0x5a) == RX_FC_BFMOV);
+    CHECK(rx_classify_fc_opcode(0x80) == RX_FC_FPU);
+    CHECK(rx_classify_fc_opcode(0x30) == RX_FC_OTHER);
+    return 0;
+}
+
+static int test_auto_move_fields(void)
+{
+    struct Expected {
+        uint8_t opcode;
+        RXAutoMoveKind kind;
+        uint8_t size;
+        bool load;
+        bool predecrement;
+        bool sign_extend;
+    };
+    static const struct Expected expected[] = {
+        { 0x20, RX_AUTO_MOVE_NORMAL, 1, false, false, false },
+        { 0x21, RX_AUTO_MOVE_NORMAL, 2, false, false, false },
+        { 0x22, RX_AUTO_MOVE_NORMAL, 4, false, false, false },
+        { 0x24, RX_AUTO_MOVE_NORMAL, 1, false, true, false },
+        { 0x25, RX_AUTO_MOVE_NORMAL, 2, false, true, false },
+        { 0x26, RX_AUTO_MOVE_NORMAL, 4, false, true, false },
+        { 0x28, RX_AUTO_MOVE_NORMAL, 1, true, false, true },
+        { 0x29, RX_AUTO_MOVE_NORMAL, 2, true, false, true },
+        { 0x2a, RX_AUTO_MOVE_NORMAL, 4, true, false, true },
+        { 0x2c, RX_AUTO_MOVE_NORMAL, 1, true, true, true },
+        { 0x2d, RX_AUTO_MOVE_NORMAL, 2, true, true, true },
+        { 0x2e, RX_AUTO_MOVE_NORMAL, 4, true, true, true },
+        { 0x38, RX_AUTO_MOVE_NORMAL, 1, true, false, false },
+        { 0x39, RX_AUTO_MOVE_NORMAL, 2, true, false, false },
+        { 0x3c, RX_AUTO_MOVE_NORMAL, 1, true, true, false },
+        { 0x3d, RX_AUTO_MOVE_NORMAL, 2, true, true, false },
+        { 0x2f, RX_AUTO_MOVE_LINK_LOAD, 4, true, false, false },
+        { 0x27, RX_AUTO_MOVE_LINK_STORE, 4, false, false, false },
+    };
+
+    for(unsigned i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        RXAutoMoveFields f = rx_decode_auto_move_fields(expected[i].opcode);
+        CHECK(f.kind == expected[i].kind);
+        CHECK(f.size == expected[i].size);
+        CHECK(f.load == expected[i].load);
+        CHECK(f.predecrement == expected[i].predecrement);
+        CHECK(f.sign_extend == expected[i].sign_extend);
+    }
+    CHECK(rx_decode_auto_move_fields(0x23).kind == RX_AUTO_MOVE_INVALID);
+    CHECK(rx_decode_auto_move_fields(0x2b).kind == RX_AUTO_MOVE_INVALID);
+    CHECK(rx_classify_fd_opcode(0x23) == RX_FD_AUTO_MOVE);
+    CHECK(rx_classify_fd_opcode(0x2b) == RX_FD_AUTO_MOVE);
+    return 0;
+}
+
+static int test_branches(void)
+{
+    for(unsigned opcode = 0; opcode < 256; opcode++) {
+        bool expected = opcode == 0x04 || opcode == 0x05 ||
+                        (opcode >= 0x08 && opcode <= 0x2f) ||
+                        (opcode >= 0x38 && opcode <= 0x3b);
+        CHECK(rx_is_branch_opcode((uint8_t)opcode) == expected);
+    }
+    CHECK(rx_branch_displacement_kind(0x04) == RX_BRANCH_DISP_LONG);
+    CHECK(rx_branch_displacement_kind(0x05) == RX_BRANCH_DISP_LONG);
+    for(unsigned opcode = 0x08; opcode <= 0x1f; opcode++) {
+        CHECK(rx_branch_displacement_kind((uint8_t)opcode) == RX_BRANCH_DISP_SHORT);
+    }
+    for(unsigned opcode = 0x20; opcode <= 0x2f; opcode++) {
+        CHECK(rx_branch_displacement_kind((uint8_t)opcode) == RX_BRANCH_DISP_BYTE);
+    }
+    for(unsigned opcode = 0x38; opcode <= 0x3b; opcode++) {
+        CHECK(rx_branch_displacement_kind((uint8_t)opcode) == RX_BRANCH_DISP_WORD);
+    }
+    CHECK(rx_branch_is_subroutine(0x05));
+    CHECK(rx_branch_is_subroutine(0x39));
+    CHECK(!rx_branch_is_subroutine(0x04));
+    CHECK(!rx_branch_is_subroutine(0x38));
+    return 0;
+}
+
+int main(void)
+{
+    if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
+       test_fc_fields() || test_auto_move_fields() || test_branches()) {
+        return 1;
+    }
+    puts("RX shared decoder tests passed");
+    return 0;
+}

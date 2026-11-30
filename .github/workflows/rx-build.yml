@@ -27,3 +27,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug
       - name: Build RX backend
         run: cmake --build build/rx --parallel 2
+      - name: Test shared RX decoders
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Iarch/rx tests/rx-decode-test.c -o build/rx-decode-test
+          ./build/rx-decode-test
