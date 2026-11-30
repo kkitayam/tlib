@@ -2234,20 +2234,19 @@ static int gen_rx_insn(DisasContextBase *base)
         case 0x7f: {
             uint8_t b1 = ldub_code(d.pc + 1);
 
-            if((b1 & 0xf0) == 0x00 || (b1 & 0xf0) == 0x10 ||
-               (b1 & 0xf0) == 0x40 || (b1 & 0xf0) == 0x50) {
-                return gen_reg_branch(&d) ? (int)d.length : 0;
+            switch(rx_classify_7f_opcode(b1)) {
+                case RX_7F_REGISTER_BRANCH:
+                    return gen_reg_branch(&d) ? (int)d.length : 0;
+                case RX_7F_FLAG:
+                    gen_flag(&d, rx_next8(&d));
+                    return d.length;
+                case RX_7F_SATR:
+                    rx_next8(&d);
+                    gen_satr();
+                    return d.length;
+                default:
+                    return 0;
             }
-            if((b1 & 0xe0) == 0xa0) {
-                gen_flag(&d, rx_next8(&d));
-                return d.length;
-            }
-            if(b1 == 0x93) {
-                rx_next8(&d);
-                gen_satr();
-                return d.length;
-            }
-            return 0;
         }
         case 0xf0: case 0xf1: case 0xf2: case 0xf3:
         case 0xf4: case 0xf5: case 0xf6: case 0xf7:

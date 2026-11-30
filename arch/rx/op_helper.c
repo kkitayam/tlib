@@ -1645,18 +1645,19 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
         case 0x7f: {
             uint8_t b1 = rx_next8(&r);
+            RX7FOpcodeClass kind = rx_classify_7f_opcode(b1);
             int hi = b1 & 0xf0;
 
-            if(hi == 0x00) {
+            if(kind == RX_7F_REGISTER_BRANCH && hi == 0x00) {
                 SET_JUMP(GETR(b1 & 0xf));
                 break;
             }
-            if(hi == 0x10) {
+            if(kind == RX_7F_REGISTER_BRANCH && hi == 0x10) {
                 rx_push(env, ex, pc + r.off);
                 SET_JUMP(GETR(b1 & 0xf));
                 break;
             }
-            if(hi == 0x40 || hi == 0x50) {
+            if(kind == RX_7F_REGISTER_BRANCH && (hi == 0x40 || hi == 0x50)) {
                 if(hi == 0x50) {
                     /* The branch base is the instruction address; only the
                      * saved return address is PC + instruction length. */
@@ -1665,18 +1666,19 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 SET_JUMP(pc + GETR(b1 & 0xf));
                 break;
             }
-            if((b1 & 0xf0) == 0xa0) {
+            if(kind == RX_7F_FLAG) {
                 uint32_t bit = rx_psw_flag_bit(b1);
                 if(ex && !(rx_instruction_user_mode(env) && (bit & (PSW_I | PSW_U)))) {
-                    env->psw |= bit;
+                    if(b1 & 0x10) {
+                        env->psw &= ~bit;
+                    } else {
+                        env->psw |= bit;
+                    }
                 }
                 break;
             }
-            if((b1 & 0xf0) == 0xb0) {
-                uint32_t bit = rx_psw_flag_bit(b1);
-                if(ex && !(rx_instruction_user_mode(env) && (bit & (PSW_I | PSW_U)))) {
-                    env->psw &= ~bit;
-                }
+            if(kind == RX_7F_SATR) {
+                rx_do_satr(env, ex);
                 break;
             }
 
@@ -1685,7 +1687,6 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 case 0x87: rx_do_string_transfer(env, ex, 1, true, false, true); break;
                 case 0x8b: rx_do_string_transfer(env, ex, 1, true, true, false); break;
                 case 0x8f: rx_do_string_transfer(env, ex, 1, true, false, false); break;
-                case 0x93: rx_do_satr(env, ex); break;
                 case 0x94: /* RTFI */
                     if(ex) {
                         if(rx_instruction_user_mode(env)) {

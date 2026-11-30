@@ -350,6 +350,30 @@ static inline RXShiftImmediateFields rx_decode_shift_immediate_fields(uint8_t op
     };
 }
 
+
+typedef enum {
+    RX_7F_REGISTER_BRANCH,
+    RX_7F_FLAG,
+    RX_7F_SATR,
+    RX_7F_STRING
+} RX7FOpcodeClass;
+
+static inline RX7FOpcodeClass rx_classify_7f_opcode(uint8_t opcode)
+{
+    unsigned high = opcode & 0xf0;
+
+    if(high == 0x00 || high == 0x10 || high == 0x40 || high == 0x50) {
+        return RX_7F_REGISTER_BRANCH;
+    }
+    if((opcode & 0xe0) == 0xa0) {
+        return RX_7F_FLAG;
+    }
+    if(opcode == 0x93) {
+        return RX_7F_SATR;
+    }
+    return RX_7F_STRING;
+}
+
 typedef enum {
     RX_BRANCH_DISP_LONG, RX_BRANCH_DISP_SHORT, RX_BRANCH_DISP_BYTE, RX_BRANCH_DISP_WORD
 } RXBranchDisplacementKind;
