@@ -311,6 +311,12 @@ static inline RXFCFields rx_decode_fc_fields(uint8_t opcode, uint8_t operands)
     return fields;
 }
 
+static inline unsigned rx_immediate_size(unsigned immediate_kind)
+{
+    static const uint8_t size[4] = { 4, 1, 2, 3 };
+    return size[immediate_kind & 3];
+}
+
 typedef struct {
     uint8_t group;
     uint8_t reg;

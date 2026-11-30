@@ -1546,8 +1546,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
         case 0x7e: { /* unary / push / pop / CR push/pop */
             uint8_t b1 = rx_next8(&r);
-            int hi = (b1 >> 4) & 0xf;
-            int lo = b1 & 0xf;
+            RXUnaryFields fields = rx_decode_unary_fields(b1);
+            int hi = fields.group;
+            int lo = fields.reg;
 
             switch(hi) {
                 case 0x0: {
@@ -1798,9 +1799,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             value = fields.zero_extend ? raw :
-                    rx_sign_extend(raw, fields.immediate_kind == 0 ? 4 :
-                                        fields.immediate_kind == 1 ? 1 :
-                                        fields.immediate_kind == 2 ? 2 : 3);
+                    rx_sign_extend(raw, rx_immediate_size(fields.immediate_kind));
             if(fields.destination_mode == 3) {
                 SETR(fields.destination_reg,
                      rx_apply_size(value, fields.size, 1));
@@ -1813,13 +1812,15 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         case 0xfc: {
             uint8_t b1 = rx_next8(&r);
             uint8_t b2 = rx_next8(&r);
+            RXFCOpcodeClass kind = rx_classify_fc_opcode(b1);
+            RXFCFields fields = rx_decode_fc_fields(b1, b2);
 
             /* BSET/BCLR/BTST/BNOT Rsrc, <dst> (register bit index). */
-            if(rx_classify_fc_opcode(b1) == RX_FC_REGISTER_BIT) {
-                int bit_op = (b1 >> 2) & 3;
-                int sd = b1 & 3;
-                int bdst = (b2 >> 4) & 0xf;
-                int bsrc = b2 & 0xf;
+            if(kind == RX_FC_REGISTER_BIT) {
+                int bit_op = fields.size_code;
+                int sd = fields.source_mode;
+                int bdst = fields.source_reg;
+                int bsrc = fields.destination_reg;
                 int size = (sd == 3) ? 4 : 1;
                 int bit = (int)GETR(bsrc) & ((sd == 3) ? 0x1f : 0x07);
                 uint32_t address = 0;
@@ -1853,10 +1854,10 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* XCHG Rsrc, Rdst */
-            if(rx_classify_fc_opcode(b1) == RX_FC_XCHG) {
-                int ss = b1 & 3;
-                int xsrc = (b2 >> 4) & 0xf;
-                int xdst = b2 & 0xf;
+            if(kind == RX_FC_XCHG) {
+                int ss = fields.source_mode;
+                int xsrc = fields.source_reg;
+                int xdst = fields.destination_reg;
                 if(ss == 3) {
                     uint32_t tmp = GETR(xdst);
                     SETR(xdst, GETR(xsrc));
@@ -1871,10 +1872,10 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* SC<cond>.sz */
-            if(rx_classify_fc_opcode(b1) == RX_FC_SC) {
-                int sz = (b1 >> 2) & 3;
-                int sd = b1 & 3;
-                int cond = b2 & 0xf;
+            if(kind == RX_FC_SC) {
+                int sz = fields.size_code;
+                int sd = fields.source_mode;
+                int cond = fields.condition;
                 if(sz == 3) {
                     result = -1;
                     goto done;
@@ -1884,7 +1885,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* BFMOV/BFMOVZ (RXv3) */
-            if(rx_classify_fc_opcode(b1) == RX_FC_BFMOV) {
+            if(kind == RX_FC_BFMOV) {
                 uint16_t field;
                 int slsb, dlsb, width;
                 int bsrc, bdst;
@@ -1901,8 +1902,8 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 if(width <= 0) {
                     width += 32;
                 }
-                bsrc = (b2 >> 4) & 0xf;
-                bdst = b2 & 0xf;
+                bsrc = fields.source_reg;
+                bdst = fields.destination_reg;
                 mask = (width >= 32) ? 0xffffffffu : ((1u << width) - 1u);
                 extracted = (GETR(bsrc) >> slsb) & mask;
                 destination_mask = mask << dlsb;
@@ -1912,11 +1913,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* Single-precision FPU register/memory operations. */
-            if(rx_classify_fc_opcode(b1) == RX_FC_FPU) {
-                int fop = b1 >> 2;
-                int fsd = b1 & 3;
-                int fsrc_reg = (b2 >> 4) & 0xf;
-                int fdst_reg = b2 & 0xf;
+            if(kind == RX_FC_FPU) {
+                int fop = fields.operation;
+                int fsd = fields.source_mode;
+                int fsrc_reg = fields.source_reg;
+                int fdst_reg = fields.destination_reg;
                 uint32_t fsrc = (fsd == 3) ? GETR(fsrc_reg)
                                            : rx_read_mem(env, ex, rx_disp_address(&r, fsd, fsrc_reg, 4), 4, 0);
                 uint32_t fdst = GETR(fdst_reg);
@@ -1935,11 +1936,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* ALU operations with an unsigned-byte memory operand. */
-            if(rx_classify_fc_opcode(b1) == RX_FC_ALU_MEMORY) {
-                int alu_op = b1 >> 2;
-                int alu_sd = b1 & 3;
-                    int asrc = (b2 >> 4) & 0xf;
-                    int adst = b2 & 0xf;
+            if(kind == RX_FC_ALU_MEMORY) {
+                int alu_op = fields.operation;
+                int alu_sd = fields.source_mode;
+                int asrc = fields.source_reg;
+                int adst = fields.destination_reg;
                     uint32_t address = rx_disp_address(&r, alu_sd, asrc, 1);
                     uint32_t value = rx_read_mem(env, ex, address, 1, 0);
                     uint32_t dst = GETR(adst);
@@ -1965,11 +1966,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 }
 
             /* BMCnd/BNOT with immediate bit index. */
-            if(rx_classify_fc_opcode(b1) == RX_FC_BMC) {
-                int bmc_sd = b1 & 3;
-                int bmc_bit = (b1 >> 2) & 7;
-                int bmc_cond = b2 & 0xf;
-                int bmc_dst = (b2 >> 4) & 0xf;
+            if(kind == RX_FC_BMC) {
+                int bmc_sd = fields.source_mode;
+                int bmc_bit = fields.bit_index;
+                int bmc_cond = fields.condition;
+                int bmc_dst = fields.source_reg;
                 uint32_t bmc_address = 0;
                 uint32_t bmc_value;
 
@@ -1997,8 +1998,8 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             {
-                int rsrc = (b2 >> 4) & 0xf;
-                int rdst = b2 & 0xf;
+                int rsrc = fields.source_reg;
+                int rdst = fields.destination_reg;
                 switch(b1) {
                     case 0x03:
                         SETR(rdst, rx_do_sub(env, ex, GETR(rdst), GETR(rsrc), !(env->psw & PSW_CARRY)));

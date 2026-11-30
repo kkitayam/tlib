@@ -430,7 +430,7 @@ static uint32_t rx_imm(RXDecode *d, int im)
  * when the immediate width matches the destination width). */
 static uint32_t rx_imm_ext(RXDecode *d, int im, bool sign_extend)
 {
-    int bytes = im == 0 ? 4 : im == 1 ? 1 : im == 2 ? 2 : 3;
+    int bytes = rx_immediate_size(im);
     uint32_t value = 0;
 
     for(int i = 0; i < bytes; i++) {
@@ -1252,8 +1252,9 @@ static bool gen_push_pop_control(RXDecode *d, int op, int cr)
 static bool gen_unary_group(RXDecode *d)
 {
     uint8_t b1 = rx_next8(d);
-    int hi = b1 >> 4;
-    int lo = b1 & 15;
+    RXUnaryFields fields = rx_decode_unary_fields(b1);
+    int hi = fields.group;
+    int lo = fields.reg;
 
     switch(hi) {
         case 0:
@@ -1439,13 +1440,15 @@ static bool gen_extended_0xfc(RXDecode *d)
 {
     uint8_t b1 = rx_next8(d);
     uint8_t b2 = rx_next8(d);
+    RXFCOpcodeClass kind = rx_classify_fc_opcode(b1);
+    RXFCFields fields = rx_decode_fc_fields(b1, b2);
 
     /* BSET/BCLR/BTST/BNOT Rsrc, <dst> (register bit index). */
-    if(rx_classify_fc_opcode(b1) == RX_FC_REGISTER_BIT) {
-        int bit_op = (b1 >> 2) & 3;
-        int sd = b1 & 3;
-        int bdst = b2 >> 4;
-        int bsrc = b2 & 15;
+    if(kind == RX_FC_REGISTER_BIT) {
+        int bit_op = fields.size_code;
+        int sd = fields.source_mode;
+        int bdst = fields.source_reg;
+        int bsrc = fields.destination_reg;
         int size = (sd == 3) ? 4 : 1;
         int bit_mask = (sd == 3) ? 0x1f : 0x07;
         TCGv bit = tcg_temp_new(), mask = tcg_const_tl(1);
@@ -1489,10 +1492,10 @@ static bool gen_extended_0xfc(RXDecode *d)
     }
 
     /* XCHG Rsrc, Rdst */
-    if(rx_classify_fc_opcode(b1) == RX_FC_XCHG) {
-        int ss = b1 & 3;
-        int xsrc = b2 >> 4;
-        int xdst = b2 & 15;
+    if(kind == RX_FC_XCHG) {
+        int ss = fields.source_mode;
+        int xsrc = fields.source_reg;
+        int xdst = fields.destination_reg;
 
         if(ss == 3) {
             TCGv src = tcg_temp_new(), dst = tcg_temp_new();
@@ -1521,10 +1524,10 @@ static bool gen_extended_0xfc(RXDecode *d)
     }
 
     /* SC<cond>.sz */
-    if(rx_classify_fc_opcode(b1) == RX_FC_SC) {
-        int sz = (b1 >> 2) & 3;
-        int sd = b1 & 3;
-        int cond = b2 & 15;
+    if(kind == RX_FC_SC) {
+        int sz = fields.size_code;
+        int sd = fields.source_mode;
+        int cond = fields.condition;
         TCGv value;
 
         if(sz == 3) {
@@ -1538,7 +1541,7 @@ static bool gen_extended_0xfc(RXDecode *d)
     }
 
     /* BFMOV/BFMOVZ (RXv3) */
-    if(rx_classify_fc_opcode(b1) == RX_FC_BFMOV) {
+    if(kind == RX_FC_BFMOV) {
         uint16_t field;
         int dlsb, slsb, width;
         uint32_t mask;
@@ -1557,7 +1560,7 @@ static bool gen_extended_0xfc(RXDecode *d)
         mask = width == 32 ? UINT32_MAX : (1u << width) - 1;
         value = tcg_temp_new();
         dst = tcg_temp_new();
-        gen_read_reg(value, b2 >> 4);
+        gen_read_reg(value, fields.source_reg);
         if(width == 32) {
             tcg_gen_shri_tl(value, value, slsb);
         } else if(slsb + width <= 32) {
@@ -1573,7 +1576,7 @@ static bool gen_extended_0xfc(RXDecode *d)
                 tcg_gen_shli_tl(value, value, dlsb);
             }
         } else {
-            gen_read_reg(dst, b2 & 15);
+            gen_read_reg(dst, fields.destination_reg);
             if(dlsb + width <= 32) {
                 tcg_gen_deposit_i32(dst, dst, value, dlsb, width);
             } else {
@@ -1585,18 +1588,18 @@ static bool gen_extended_0xfc(RXDecode *d)
             }
             tcg_gen_mov_tl(value, dst);
         }
-        gen_write_reg(b2 & 15, value);
+        gen_write_reg(fields.destination_reg, value);
         tcg_temp_free(dst);
         tcg_temp_free(value);
         return true;
     }
 
     /* Single-precision FPU register/memory operations. */
-    if(rx_classify_fc_opcode(b1) == RX_FC_FPU) {
-        int fop = b1 >> 2;
-        int fsd = b1 & 3;
-        int fsrc_reg = b2 >> 4;
-        int fdst_reg = b2 & 15;
+    if(kind == RX_FC_FPU) {
+        int fop = fields.operation;
+        int fsd = fields.source_mode;
+        int fsrc_reg = fields.source_reg;
+        int fdst_reg = fields.destination_reg;
         int op = fop - 0x20;
         TCGv src, dst;
 
@@ -1637,15 +1640,15 @@ static bool gen_extended_0xfc(RXDecode *d)
     }
 
     /* ALU operations with an unsigned-byte memory operand. */
-    if(rx_classify_fc_opcode(b1) == RX_FC_ALU_MEMORY) {
-        int alu_op = b1 >> 2;
-        int alu_sd = b1 & 3;
-            int adst = b2 & 15;
+    if(kind == RX_FC_ALU_MEMORY) {
+        int alu_op = fields.operation;
+        int alu_sd = fields.source_mode;
+        int adst = fields.destination_reg;
             TCGv value = tcg_temp_new(), address = tcg_temp_new();
             uint32_t displacement = rx_disp(d, alu_sd, 1);
 
             rx_sync_pc(d);
-            gen_address_reg(address, b2 >> 4, displacement);
+            gen_address_reg(address, fields.source_reg, displacement);
             gen_load_mem(value, address, 1, false, d->base->mem_idx);
             if(alu_op == 12) {
                 gen_extended_result(12, adst, value);
@@ -1660,11 +1663,11 @@ static bool gen_extended_0xfc(RXDecode *d)
     }
 
     /* BMCnd/BNOT with immediate bit index. */
-    if(rx_classify_fc_opcode(b1) == RX_FC_BMC) {
-        int sd = b1 & 3;
-        int bit = (b1 >> 2) & 7;
-        int cond = b2 & 15;
-        int dst = b2 >> 4;
+    if(kind == RX_FC_BMC) {
+        int sd = fields.source_mode;
+        int bit = fields.bit_index;
+        int cond = fields.condition;
+        int dst = fields.source_reg;
         TCGv value = tcg_temp_new();
 
         if(sd == 3) {
@@ -1687,8 +1690,8 @@ static bool gen_extended_0xfc(RXDecode *d)
     }
 
     {
-        int rsrc = b2 >> 4;
-        int rdst = b2 & 15;
+        int rsrc = fields.source_reg;
+        int rdst = fields.destination_reg;
         TCGv src;
 
         switch(b1) {
