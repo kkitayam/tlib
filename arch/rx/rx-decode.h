@@ -56,6 +56,41 @@ static inline unsigned rx_branch_short_displacement(unsigned encoded)
     return displacement[encoded & 7];
 }
 
+
+typedef struct {
+    uint8_t group;
+    uint8_t operation;
+    uint8_t source_mode;
+    uint8_t size;
+    bool is_signed;
+} RXMemexFields;
+
+static inline RXMemexFields rx_decode_memex_fields(uint8_t opcode)
+{
+    unsigned mx = (opcode >> 6) & 3;
+    RXMemexFields fields = {
+        .group = (opcode >> 4) & 3,
+        .operation = (opcode >> 2) & 3,
+        .source_mode = opcode & 3,
+        .size = rx_memex_size(mx),
+        .is_signed = rx_memex_signed(mx)
+    };
+    return fields;
+}
+
+static inline bool rx_memex_extended_opcode_valid(uint8_t opcode)
+{
+    switch(opcode) {
+        case 0x00: case 0x02: case 0x04: case 0x05:
+        case 0x06: case 0x07: case 0x08: case 0x09:
+        case 0x0c: case 0x0d: case 0x10: case 0x11:
+        case 0x15:
+            return true;
+        default:
+            return false;
+    }
+}
+
 typedef struct {
     uint8_t source_reg;
     uint8_t destination_reg;

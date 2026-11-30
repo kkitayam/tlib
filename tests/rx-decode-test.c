@@ -215,6 +215,32 @@ static int test_extended_fd_fields(void)
     return 0;
 }
 
+
+static int test_memex_fields(void)
+{
+    for(unsigned opcode = 0; opcode < 256; opcode++) {
+        RXMemexFields f = rx_decode_memex_fields((uint8_t)opcode);
+        unsigned mx = (opcode >> 6) & 3;
+        CHECK(f.group == ((opcode >> 4) & 3));
+        CHECK(f.operation == ((opcode >> 2) & 3));
+        CHECK(f.source_mode == (opcode & 3));
+        CHECK(f.size == rx_memex_size(mx));
+        CHECK(f.is_signed == rx_memex_signed(mx));
+    }
+
+    for(unsigned opcode = 0; opcode < 256; opcode++) {
+        bool expected = opcode == 0x00 || opcode == 0x02 ||
+                        opcode == 0x04 || opcode == 0x05 ||
+                        opcode == 0x06 || opcode == 0x07 ||
+                        opcode == 0x08 || opcode == 0x09 ||
+                        opcode == 0x0c || opcode == 0x0d ||
+                        opcode == 0x10 || opcode == 0x11 ||
+                        opcode == 0x15;
+        CHECK(rx_memex_extended_opcode_valid((uint8_t)opcode) == expected);
+    }
+    return 0;
+}
+
 static int test_branches(void)
 {
     for(unsigned opcode = 0; opcode < 256; opcode++) {
@@ -246,7 +272,7 @@ int main(void)
     if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
        test_fc_fields() || test_auto_move_fields() ||
        test_shift_immediate_fields() || test_extended_fd_fields() ||
-       test_branches()) {
+       test_memex_fields() || test_branches()) {
         return 1;
     }
     puts("RX shared decoder tests passed");

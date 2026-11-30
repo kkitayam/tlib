@@ -1211,19 +1211,18 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             goto done;
 
         case 0x06: { /* MEMEX group */
-            uint8_t b1 = rx_next8(&r);
-            int mx = (b1 >> 6) & 3;
-            int grp = (b1 >> 4) & 3;
-            int op = (b1 >> 2) & 3;
-            int ss = b1 & 3;
+            RXMemexFields fields = rx_decode_memex_fields(rx_next8(&r));
+            int grp = fields.group;
+            int op = fields.operation;
+            int ss = fields.source_mode;
 
             if(grp == 2) {
                 uint8_t op2 = rx_next8(&r);
                 uint8_t b3 = rx_next8(&r);
                 int rsrc = (b3 >> 4) & 0xf;
                 int rdst = b3 & 0xf;
-                int msize = rx_memex_size(mx);
-                int msigned = rx_memex_signed(mx);
+                int msize = fields.size;
+                int msigned = fields.is_signed;
                 uint32_t maddr = 0;
                 uint32_t src;
                 uint32_t dst = GETR(rdst);
@@ -1309,7 +1308,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 uint8_t b2 = rx_next8(&r);
                 int rs = (b2 >> 4) & 0xf;
                 int rd = b2 & 0xf;
-                uint32_t mv = rx_disp_load(&r, ex, ss, rs, rx_memex_size(mx), rx_memex_signed(mx));
+                uint32_t mv = rx_disp_load(&r, ex, ss, rs, fields.size, fields.is_signed);
                 uint32_t dv = GETR(rd);
 
                 if(grp == 0) {

@@ -1001,13 +1001,12 @@ static bool gen_reg_branch(RXDecode *d)
 /* 0x06: MEMEX group. */
 static bool gen_memex(RXDecode *d)
 {
-    uint8_t b1 = rx_next8(d);
-    int mx = (b1 >> 6) & 3;
-    int grp = (b1 >> 4) & 3;
-    int op = (b1 >> 2) & 3;
-    int ss = b1 & 3;
-    int size = rx_memex_size(mx);
-    bool is_signed = rx_memex_signed(mx);
+    RXMemexFields fields = rx_decode_memex_fields(rx_next8(d));
+    int grp = fields.group;
+    int op = fields.operation;
+    int ss = fields.source_mode;
+    int size = fields.size;
+    bool is_signed = fields.is_signed;
 
     if(grp == 2) {
         uint8_t op2 = rx_next8(d);
@@ -1017,14 +1016,8 @@ static bool gen_memex(RXDecode *d)
         bool has_address = ss != 3;
         TCGv src, address;
 
-        switch(op2) {
-            case 0x00: case 0x02: case 0x04: case 0x05:
-            case 0x06: case 0x07: case 0x08: case 0x09:
-            case 0x0c: case 0x0d: case 0x10: case 0x11:
-            case 0x15:
-                break;
-            default:
-                return false;
+        if(!rx_memex_extended_opcode_valid(op2)) {
+            return false;
         }
 
         src = tcg_temp_new();
