@@ -1814,29 +1814,14 @@ static bool gen_extended_0xfd(RXDecode *d)
         return true;
     }
 
-    /* Post-increment / pre-decrement moves, MOVCO/MOVLI. */
+    /* Post-increment / pre-decrement moves. Link-flag forms use the interpreter. */
     if(rx_classify_fd_opcode(b1) == RX_FD_AUTO_MOVE) {
-        int size;
-        bool load, pre, is_signed = true;
+        RXAutoMoveFields fields = rx_decode_auto_move_fields(b1);
         uint8_t b2;
         int base_reg, data_reg;
         TCGv address, value;
 
-        if(b1 >= 0x20 && b1 <= 0x22) {
-            size = 1 << (b1 - 0x20); load = false; pre = false;
-        } else if(b1 >= 0x24 && b1 <= 0x26) {
-            size = 1 << (b1 - 0x24); load = false; pre = true;
-        } else if(b1 >= 0x28 && b1 <= 0x2a) {
-            size = 1 << (b1 - 0x28); load = true; pre = false;
-        } else if(b1 >= 0x2c && b1 <= 0x2e) {
-            size = 1 << (b1 - 0x2c); load = true; pre = true;
-        } else if(b1 == 0x38 || b1 == 0x39) {
-            size = 1 << (b1 - 0x38); load = true; pre = false; is_signed = false;
-        } else if(b1 == 0x3c || b1 == 0x3d) {
-            size = 1 << (b1 - 0x3c); load = true; pre = true; is_signed = false;
-        } else {
-            /* MOVCO/MOVLI keep using the interpreter for the link flag,
-             * and the remaining encodings are illegal. */
+        if(fields.kind != RX_AUTO_MOVE_NORMAL) {
             return false;
         }
         b2 = rx_next8(d);
@@ -1846,19 +1831,19 @@ static bool gen_extended_0xfd(RXDecode *d)
         value = tcg_temp_new();
         rx_sync_pc(d);
         gen_read_reg(address, base_reg);
-        if(pre) {
-            tcg_gen_subi_tl(address, address, size);
+        if(fields.predecrement) {
+            tcg_gen_subi_tl(address, address, fields.size);
             gen_write_reg(base_reg, address);
         }
-        if(load) {
-            gen_load_mem(value, address, size, is_signed, d->base->mem_idx);
+        if(fields.load) {
+            gen_load_mem(value, address, fields.size, fields.sign_extend, d->base->mem_idx);
             gen_write_reg(data_reg, value);
         } else {
             gen_read_reg(value, data_reg);
-            gen_store_mem(d->base, value, address, size);
+            gen_store_mem(d->base, value, address, fields.size);
         }
-        if(!pre) {
-            tcg_gen_addi_tl(address, address, size);
+        if(!fields.predecrement) {
+            tcg_gen_addi_tl(address, address, fields.size);
             gen_write_reg(base_reg, address);
         }
         tcg_temp_free(value);

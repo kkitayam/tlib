@@ -2114,46 +2114,17 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
             /* Post-increment / pre-decrement moves, MOVCO/MOVLI. */
             if(rx_classify_fd_opcode(b1) == RX_FD_AUTO_MOVE) {
+                RXAutoMoveFields fields = rx_decode_auto_move_fields(b1);
                 uint8_t b2 = rx_next8(&r);
-                int base_reg = (b2 >> 4) & 0xf;
-                int data_reg = b2 & 0xf;
+                int base_reg = b2 >> 4;
+                int data_reg = b2 & 15;
 
-                if(b1 >= 0x28 && b1 <= 0x2a) {
-                    int size = 1 << (b1 - 0x28);
-                    uint32_t address = GETR(base_reg);
-                    SETR(data_reg, rx_read_mem(env, ex, address, size, 1));
-                    SETR(base_reg, address + (uint32_t)size);
-                } else if(b1 >= 0x2c && b1 <= 0x2e) {
-                    int size = 1 << (b1 - 0x2c);
-                    uint32_t address = GETR(base_reg) - (uint32_t)size;
-                    SETR(base_reg, address);
-                    SETR(data_reg, rx_read_mem(env, ex, address, size, 1));
-                } else if(b1 == 0x2f) {
+                if(fields.kind == RX_AUTO_MOVE_LINK_LOAD) {
                     SETR(data_reg, rx_read_mem(env, ex, GETR(base_reg), 4, 0));
                     if(ex) {
                         env->link_flag = true;
                     }
-                } else if(b1 >= 0x38 && b1 <= 0x39) {
-                    int size = 1 << (b1 - 0x38);
-                    uint32_t address = GETR(base_reg);
-                    SETR(data_reg, rx_read_mem(env, ex, address, size, 0));
-                    SETR(base_reg, address + (uint32_t)size);
-                } else if(b1 == 0x3c || b1 == 0x3d) {
-                    int size = 1 << (b1 - 0x3c);
-                    uint32_t address = GETR(base_reg) - (uint32_t)size;
-                    SETR(base_reg, address);
-                    SETR(data_reg, rx_read_mem(env, ex, address, size, 0));
-                } else if(b1 >= 0x20 && b1 <= 0x22) {
-                    int size = 1 << (b1 - 0x20);
-                    uint32_t address = GETR(base_reg);
-                    rx_write_mem(env, ex, address, size, GETR(data_reg));
-                    SETR(base_reg, address + (uint32_t)size);
-                } else if(b1 >= 0x24 && b1 <= 0x26) {
-                    int size = 1 << (b1 - 0x24);
-                    uint32_t address = GETR(base_reg) - (uint32_t)size;
-                    SETR(base_reg, address);
-                    rx_write_mem(env, ex, address, size, GETR(data_reg));
-                } else if(b1 == 0x27) { /* MOVCO */
+                } else if(fields.kind == RX_AUTO_MOVE_LINK_STORE) {
                     if(ex) {
                         if(env->link_flag) {
                             rx_stl(env, GETR(base_reg), GETR(data_reg));
@@ -2162,6 +2133,22 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                             rx_set_r(env, data_reg, 1);
                         }
                         env->link_flag = false;
+                    }
+                } else if(fields.kind == RX_AUTO_MOVE_NORMAL) {
+                    uint32_t address = GETR(base_reg);
+
+                    if(fields.predecrement) {
+                        address -= fields.size;
+                        SETR(base_reg, address);
+                    }
+                    if(fields.load) {
+                        SETR(data_reg,
+                             rx_read_mem(env, ex, address, fields.size, fields.sign_extend));
+                    } else {
+                        rx_write_mem(env, ex, address, fields.size, GETR(data_reg));
+                    }
+                    if(!fields.predecrement) {
+                        SETR(base_reg, address + fields.size);
                     }
                 } else {
                     result = -1;

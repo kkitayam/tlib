@@ -317,6 +317,65 @@ static inline unsigned rx_immediate_size(unsigned immediate_kind)
     return size[immediate_kind & 3];
 }
 
+
+typedef enum {
+    RX_AUTO_MOVE_INVALID,
+    RX_AUTO_MOVE_NORMAL,
+    RX_AUTO_MOVE_LINK_LOAD,
+    RX_AUTO_MOVE_LINK_STORE
+} RXAutoMoveKind;
+
+typedef struct {
+    RXAutoMoveKind kind;
+    uint8_t size;
+    bool load;
+    bool predecrement;
+    bool sign_extend;
+} RXAutoMoveFields;
+
+static inline RXAutoMoveFields rx_decode_auto_move_fields(uint8_t opcode)
+{
+    RXAutoMoveFields fields = { .kind = RX_AUTO_MOVE_INVALID };
+
+    if(opcode >= 0x20 && opcode <= 0x22) {
+        fields.kind = RX_AUTO_MOVE_NORMAL;
+        fields.size = 1u << (opcode - 0x20);
+    } else if(opcode >= 0x24 && opcode <= 0x26) {
+        fields.kind = RX_AUTO_MOVE_NORMAL;
+        fields.size = 1u << (opcode - 0x24);
+        fields.predecrement = true;
+    } else if(opcode >= 0x28 && opcode <= 0x2a) {
+        fields.kind = RX_AUTO_MOVE_NORMAL;
+        fields.size = 1u << (opcode - 0x28);
+        fields.load = true;
+        fields.sign_extend = true;
+    } else if(opcode >= 0x2c && opcode <= 0x2e) {
+        fields.kind = RX_AUTO_MOVE_NORMAL;
+        fields.size = 1u << (opcode - 0x2c);
+        fields.load = true;
+        fields.predecrement = true;
+        fields.sign_extend = true;
+    } else if(opcode == 0x38 || opcode == 0x39) {
+        fields.kind = RX_AUTO_MOVE_NORMAL;
+        fields.size = 1u << (opcode - 0x38);
+        fields.load = true;
+    } else if(opcode == 0x3c || opcode == 0x3d) {
+        fields.kind = RX_AUTO_MOVE_NORMAL;
+        fields.size = 1u << (opcode - 0x3c);
+        fields.load = true;
+        fields.predecrement = true;
+    } else if(opcode == 0x2f) {
+        fields.kind = RX_AUTO_MOVE_LINK_LOAD;
+        fields.size = 4;
+        fields.load = true;
+    } else if(opcode == 0x27) {
+        fields.kind = RX_AUTO_MOVE_LINK_STORE;
+        fields.size = 4;
+    }
+
+    return fields;
+}
+
 typedef struct {
     uint8_t group;
     uint8_t reg;
