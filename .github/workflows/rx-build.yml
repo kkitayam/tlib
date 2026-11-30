@@ -1,0 +1,29 @@
+name: RX backend build
+
+on:
+  push:
+    branches:
+      - refactor/rx-codebase-reduction
+  pull_request:
+    branches:
+      - renesas-rx
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rx-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure RX backend
+        run: >-
+          cmake -S . -B build/rx -G Ninja
+          -DTARGET_ARCH=rx
+          -DTARGET_WORD_SIZE=32
+          -DHOST_ARCH=i386
+          -DTLIB_STATIC=ON
+          -DCMAKE_BUILD_TYPE=Debug
+      - name: Build RX backend
+        run: cmake --build build/rx --parallel 2
