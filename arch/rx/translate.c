@@ -286,9 +286,16 @@ static void gen_unary(int op, int src_reg, int dst_reg)
 {
     static const uint8_t alu_operation[] = { 7, 1, 8, 9 };
     TCGv src = tcg_temp_new();
+    TCGv result;
 
     gen_read_reg(src, src_reg);
-    TCGv result = gen_alu_values(NULL, 0, alu_operation[op & 3], src, src);
+    if(op == 1) {
+        TCGv zero = tcg_const_tl(0);
+        result = gen_alu_values(NULL, 0, alu_operation[op], zero, src);
+        tcg_temp_free(zero);
+    } else {
+        result = gen_alu_values(NULL, 0, alu_operation[op & 3], src, src);
+    }
     gen_write_reg(dst_reg, result);
     tcg_temp_free(result);
     tcg_temp_free(src);
