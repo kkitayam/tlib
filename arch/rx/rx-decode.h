@@ -390,6 +390,26 @@ static inline RXUnaryFields rx_decode_unary_fields(uint8_t operand)
     return fields;
 }
 
+
+typedef struct {
+    uint8_t kind;
+    uint8_t count;
+    uint8_t source_reg;
+    uint8_t destination_reg;
+} RXShiftImmediateFields;
+
+static inline RXShiftImmediateFields rx_decode_shift_immediate_fields(
+    uint8_t opcode, uint8_t operands)
+{
+    RXShiftImmediateFields fields = {
+        .kind = (opcode - 0x80) >> 5,
+        .count = ((opcode >> 4) & 1) * 16 + (opcode & 15),
+        .source_reg = operands >> 4,
+        .destination_reg = operands & 15
+    };
+    return fields;
+}
+
 typedef enum {
     RX_BRANCH_DISP_LONG,
     RX_BRANCH_DISP_SHORT,

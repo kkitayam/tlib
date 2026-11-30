@@ -2032,10 +2032,11 @@ static bool gen_extended_0xfd(RXDecode *d)
         }
         default:
             if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE) {
-                uint8_t b2 = rx_next8(d);
-                int count = ((b1 >> 4) & 1) * 16 + (b1 & 15);
+                RXShiftImmediateFields fields =
+                    rx_decode_shift_immediate_fields(b1, rx_next8(d));
 
-                gen_shift_imm((b1 - 0x80) / 0x20, count, b2 >> 4, b2 & 15);
+                gen_shift_imm(fields.kind, fields.count, fields.source_reg,
+                              fields.destination_reg);
                 return true;
             }
             return false;

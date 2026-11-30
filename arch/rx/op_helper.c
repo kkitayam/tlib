@@ -2367,21 +2367,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     break;
                 }
                 default:
-                    if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE &&
-                       (b1 & 0xe0) == 0x80) { /* SHLR #imm, Rsrc, Rdst */
-                        int count = ((b1 >> 4) & 1) * 16 + (b1 & 0xf);
-                        uint8_t b2 = rx_next8(&r);
-                        rx_do_shift(env, ex, 0, count, (b2 >> 4) & 0xf, b2 & 0xf);
-                    } else if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE &&
-                              (b1 & 0xe0) == 0xa0) { /* SHAR #imm */
-                        int count = ((b1 >> 4) & 1) * 16 + (b1 & 0xf);
-                        uint8_t b2 = rx_next8(&r);
-                        rx_do_shift(env, ex, 1, count, (b2 >> 4) & 0xf, b2 & 0xf);
-                    } else if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE &&
-                              (b1 & 0xe0) == 0xc0) { /* SHLL #imm */
-                        int count = ((b1 >> 4) & 1) * 16 + (b1 & 0xf);
-                        uint8_t b2 = rx_next8(&r);
-                        rx_do_shift(env, ex, 2, count, (b2 >> 4) & 0xf, b2 & 0xf);
+                    if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE) {
+                        RXShiftImmediateFields fields =
+                            rx_decode_shift_immediate_fields(b1, rx_next8(&r));
+                        rx_do_shift(env, ex, fields.kind, fields.count,
+                                    fields.source_reg, fields.destination_reg);
                     } else if((b1 & 0xe0) == 0xe0) { /* BN0T #imm, Rn */
                         uint8_t b2 = rx_next8(&r);
                         if((b2 & 0xf0) != 0xf0) {
