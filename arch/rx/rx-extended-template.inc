@@ -10,6 +10,8 @@ static inline void RX_EXT_FUNCTION(RX_EXT_CONTEXT_TYPE context, int ex,
     RX_EXT_VALUE_TYPE dst = RX_EXT_TEMP();
     RX_EXT_VALUE_TYPE result = RX_EXT_TEMP();
 
+    (void)context;
+    (void)ex;
     RX_EXT_READ_REG(context, reg, dst);
     switch(operation) {
         case 4:
