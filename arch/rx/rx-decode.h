@@ -48,6 +48,11 @@ static inline RXSizeExtension rx_size_extension_kind(unsigned size, bool is_sign
     return RX_SIZE_EXTEND_NONE;
 }
 
+static inline uint32_t rx_scale_displacement(uint32_t encoded, unsigned size)
+{
+    return encoded * size;
+}
+
 static inline unsigned rx_memex_size(unsigned mx)
 {
     return mx == 2 ? 4 : mx == 0 ? 1 : 2;

@@ -217,6 +217,30 @@ static int test_extended_fd_fields(void)
 
 
 
+
+static int test_scaled_displacements(void)
+{
+    static const uint32_t encodings[] = {
+        0, 1, 2, 3, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000,
+        0xffff, 0x10000, 0x7fffffff, 0x80000000u, 0xffffffffu
+    };
+    static const unsigned sizes[] = { 1, 2, 4 };
+
+    for(unsigned i = 0; i < sizeof(encodings) / sizeof(encodings[0]); i++) {
+        for(unsigned j = 0; j < sizeof(sizes) / sizeof(sizes[0]); j++) {
+            uint32_t expected = encodings[i] * sizes[j];
+            CHECK(rx_scale_displacement(encodings[i], sizes[j]) == expected);
+        }
+    }
+
+    for(uint32_t encoded = 0; encoded <= 0xffffu; encoded++) {
+        CHECK(rx_scale_displacement(encoded, 1) == encoded);
+        CHECK(rx_scale_displacement(encoded, 2) == encoded * 2u);
+        CHECK(rx_scale_displacement(encoded, 4) == encoded * 4u);
+    }
+    return 0;
+}
+
 static int test_size_extension_kind(void)
 {
     for(unsigned size = 0; size <= 8; size++) {
@@ -290,7 +314,8 @@ int main(void)
     if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
        test_fc_fields() || test_auto_move_fields() ||
        test_shift_immediate_fields() || test_extended_fd_fields() ||
-       test_size_extension_kind() || test_memex_fields() || test_branches()) {
+       test_scaled_displacements() || test_size_extension_kind() ||
+       test_memex_fields() || test_branches()) {
         return 1;
     }
     puts("RX shared decoder tests passed");

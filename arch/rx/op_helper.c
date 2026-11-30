@@ -1043,9 +1043,9 @@ static uint32_t rx_disp_address(RXReader *r, int type, int reg, int size)
         case 0:
             return rx_get_r(r->env, reg);
         case 1:
-            return rx_get_r(r->env, reg) + (uint32_t)((uint32_t)rx_next8(r) * (uint32_t)size);
+            return rx_get_r(r->env, reg) + rx_scale_displacement(rx_next8(r), size);
         case 2:
-            return rx_get_r(r->env, reg) + (uint32_t)((uint32_t)rx_next16(r) * (uint32_t)size);
+            return rx_get_r(r->env, reg) + rx_scale_displacement(rx_next16(r), size);
         default:
             return 0;
     }

@@ -451,10 +451,10 @@ static uint32_t rx_imm_ext(RXDecode *d, int im, bool sign_extend)
 static uint32_t rx_disp(RXDecode *d, int type, int size)
 {
     if(type == 1) {
-        return rx_next8(d) * (uint32_t)size;
+        return rx_scale_displacement(rx_next8(d), size);
     }
     if(type == 2) {
-        return rx_next16(d) * (uint32_t)size;
+        return rx_scale_displacement(rx_next16(d), size);
     }
     return 0;
 }
