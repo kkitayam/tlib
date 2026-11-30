@@ -833,11 +833,7 @@ static void rx_do_suntil(CPUState *env, int ex, int sz, int while_not_equal)
     }
     rx_set_r(env, 1, r1);
     rx_set_r(env, 3, count);
-    if(uma == umb) {
-        rx_set_zc(env, ex, 1, 1);
-    } else {
-        rx_set_zc(env, ex, 0, umb >= uma);
-    }
+    rx_set_string_compare_flags(env, ex, umb, uma);
 }
 
 static void rx_do_rmpa(CPUState *env, int ex, int sz)
