@@ -104,7 +104,12 @@ static void gen_arithmetic_flags(TCGv dst, TCGv src, TCGv result, bool subtract)
     tcg_gen_xor_tl((result), (dst), (src)); \
     gen_sz_flags(result); \
 } while(0)
+#define RX_ALU_NOT(result, dst, src) do { \
+    tcg_gen_not_tl((result), (src)); \
+    gen_sz_flags(result); \
+} while(0)
 #include "rx-alu-template.inc"
+#undef RX_ALU_NOT
 #undef RX_ALU_XOR
 #undef RX_ALU_OR
 #undef RX_ALU_AND
@@ -332,19 +337,21 @@ static void gen_bit_imm(int op, int bit, int reg)
 static void gen_reg_logic(int op, int src_reg, int dst_reg)
 {
     TCGv src = tcg_temp_new();
-    TCGv result = tcg_temp_new();
+    TCGv result;
+
     gen_read_reg(src, src_reg);
     if(op == 0x3b) {
-        tcg_gen_not_tl(result, src);
+        result = gen_alu_values(NULL, 0, 7, src, src);
     } else {
+        result = tcg_temp_new();
         gen_read_reg(result, dst_reg);
         if(op == 0x33) {
             tcg_gen_and_tl(result, result, src);
         } else {
             tcg_gen_xor_tl(result, result, src);
         }
+        gen_sz_flags(result);
     }
-    gen_sz_flags(result);
     if(op != 0x33) {
         gen_write_reg(dst_reg, result);
     }

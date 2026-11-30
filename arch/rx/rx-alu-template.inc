@@ -4,7 +4,7 @@
  * Include once per backend after defining:
  *   RX_ALU_VALUE_TYPE, RX_ALU_CONTEXT_TYPE, RX_ALU_FUNCTION,
  *   RX_ALU_INIT, RX_ALU_SUB, RX_ALU_ADD, RX_ALU_MUL,
- *   RX_ALU_AND, RX_ALU_OR, RX_ALU_XOR.
+ *   RX_ALU_AND, RX_ALU_OR, RX_ALU_XOR, RX_ALU_NOT.
  *
  * The macros select compile-time backend operations. No runtime dispatch or
  * indirect calls are introduced by sharing these semantics.
@@ -47,6 +47,9 @@ static RX_ALU_VALUE_TYPE RX_ALU_FUNCTION(RX_ALU_CONTEXT_TYPE context,
             break;
         case 6:
             RX_ALU_XOR(result, dst, src);
+            break;
+        case 7:
+            RX_ALU_NOT(result, dst, src);
             break;
         default:
             break;

@@ -319,7 +319,12 @@ static uint32_t rx_do_sub(CPUState *env, int ex, uint32_t dst, uint32_t src, int
     (result) = (dst) ^ (src); \
     rx_set_sz(context, ex, (result), 4); \
 } while(0)
+#define RX_ALU_NOT(result, dst, src) do { \
+    (result) = ~(src); \
+    rx_set_sz(context, ex, (result), 4); \
+} while(0)
 #include "rx-alu-template.inc"
+#undef RX_ALU_NOT
 #undef RX_ALU_XOR
 #undef RX_ALU_OR
 #undef RX_ALU_AND
@@ -1565,12 +1570,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             int lo = fields.reg;
 
             switch(hi) {
-                case 0x0: {
-                    uint32_t v = ~GETR(lo);
-                    SETR(lo, v);
-                    rx_set_sz(env, ex, v, 4);
+                case 0x0:
+                    SETR(lo, rx_do_alu_values(env, ex, 7, GETR(lo), GETR(lo)));
                     break;
-                }
                 case 0x1:
                     SETR(lo, rx_do_alu_values(env, ex, 1, 0, GETR(lo)));
                     break;
@@ -2032,12 +2034,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                         break;
                     case 0x33: rx_do_extended_result(env, ex, 12, rdst, GETR(rsrc)); break;
                     case 0x37: rx_do_extended_result(env, ex, 13, rdst, GETR(rsrc)); break;
-                    case 0x3b: {
-                        uint32_t v = ~GETR(rsrc);
-                        SETR(rdst, v);
-                        rx_set_sz(env, ex, v, 4);
+                    case 0x3b:
+                        SETR(rdst, rx_do_alu_values(env, ex, 7, GETR(rsrc), GETR(rsrc)));
                         break;
-                    }
                     case 0x47:
                         SETR(rdst, rx_fpu(env, RX_FPU_ITOF, 0, GETR(rsrc)));
                         break;
