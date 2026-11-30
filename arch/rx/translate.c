@@ -1,4 +1,5 @@
 #include "cpu.h"
+#include "rx-decode.h"
 #include "arch_callbacks.h"
 #include "tb-helper.h"
 
@@ -349,44 +350,12 @@ static void gen_reg_logic(int op, int src_reg, int dst_reg)
 
 static void gen_condition(TCGv result, int cond)
 {
-    TCGv z = tcg_temp_new();
-    TCGv s = tcg_temp_new();
-    tcg_gen_extract_i32(z, cpu_psw, 1, 1);
-    tcg_gen_extract_i32(s, cpu_psw, 2, 1);
+    TCGv mask = tcg_const_tl(rx_condition_mask(cond));
 
-    switch(cond) {
-        case 0: case 1:
-            tcg_gen_mov_tl(result, z);
-            break;
-        case 2: case 3: case 4: case 5:
-            tcg_gen_extract_i32(result, cpu_psw, 0, 1);
-            if(cond >= 4) {
-                tcg_gen_xori_tl(z, z, 1);
-                tcg_gen_and_tl(result, result, z);
-            }
-            break;
-        case 6: case 7:
-            tcg_gen_mov_tl(result, s);
-            break;
-        case 8: case 9: case 10: case 11:
-            tcg_gen_extract_i32(result, cpu_psw, 3, 1);
-            tcg_gen_xor_tl(result, result, s);
-            if(cond >= 10) {
-                tcg_gen_or_tl(result, result, z);
-            }
-            break;
-        case 12: case 13:
-            tcg_gen_extract_i32(result, cpu_psw, 3, 1);
-            break;
-        default:
-            tcg_gen_movi_tl(result, cond == 14);
-            break;
-    }
-    if(cond == 1 || cond == 3 || cond == 5 || cond == 6 || cond == 8 || cond == 10 || cond == 13) {
-        tcg_gen_xori_tl(result, result, 1);
-    }
-    tcg_temp_free(s);
-    tcg_temp_free(z);
+    tcg_gen_andi_tl(result, cpu_psw, 0x0f);
+    tcg_gen_shr_tl(result, mask, result);
+    tcg_gen_andi_tl(result, result, 1);
+    tcg_temp_free(mask);
 }
 
 static void gen_bit_cond_value(TCGv value, int bit, int cond)
@@ -445,14 +414,14 @@ static uint32_t rx_imm(RXDecode *d, int im)
         case 0:
             return rx_next32(d);
         case 1:
-            return (uint32_t)(int32_t)(int8_t)rx_next8(d);
+            return rx_sign_extend(rx_next8(d), 1);
         case 2:
-            return (uint32_t)(int32_t)(int16_t)rx_next16(d);
+            return rx_sign_extend(rx_next16(d), 2);
         default: {
             uint32_t value = rx_next8(d);
             value |= (uint32_t)rx_next8(d) << 8;
             value |= (uint32_t)rx_next8(d) << 16;
-            return (uint32_t)((int32_t)(value << 8) >> 8);
+            return rx_sign_extend(value, 3);
         }
     }
 }
@@ -467,10 +436,7 @@ static uint32_t rx_imm_ext(RXDecode *d, int im, bool sign_extend)
     for(int i = 0; i < bytes; i++) {
         value |= (uint32_t)rx_next8(d) << (i * 8);
     }
-    if(sign_extend && bytes < 4 && (value & (1u << (bytes * 8 - 1)))) {
-        value |= UINT32_MAX << (bytes * 8);
-    }
-    return value;
+    return sign_extend ? rx_sign_extend(value, bytes) : value;
 }
 
 /* Scaled displacement, matching rx_disp_address(). */
@@ -793,11 +759,11 @@ static void gen_write_control(DisasContextBase *base, int cr, TCGv value)
 /* 0x40-0x5F: register/memory (unsigned byte) ALU group. */
 static void gen_alu_group(RXDecode *d, uint8_t b0)
 {
-    uint8_t b1 = rx_next8(d);
-    int rsrc = (b1 >> 4) & 0xf;
-    int rdst = b1 & 0xf;
-    int ooo = (b0 >> 2) & 7;
-    int ss = b0 & 3;
+    RXAluGroupFields fields = rx_decode_alu_group_fields(b0, rx_next8(d));
+    int rsrc = fields.source_reg;
+    int rdst = fields.destination_reg;
+    int ooo = fields.operation;
+    int ss = fields.source_mode;
 
     if(ooo >= 6) {
         int size = (ooo == 6) ? 1 : 2;
@@ -819,14 +785,13 @@ static void gen_alu_group(RXDecode *d, uint8_t b0)
 /* 0x80-0xBF: MOV/MOVU with a 5-bit scaled displacement. */
 static void gen_mov_scaled(RXDecode *d, uint8_t b0)
 {
-    uint8_t b1 = rx_next8(d);
-    int kind = (b0 >> 4) & 7;
-    int displacement = ((b0 & 7) << 2) | ((b1 >> 6) & 2) | ((b1 >> 3) & 1);
-    int base_reg = (b1 >> 4) & 7;
-    int reg = b1 & 7;
-    bool movu = kind == 3;
-    int size = movu ? ((b0 & 8) ? 2 : 1) : (1 << kind);
-    bool load = movu || (b0 & 8);
+    RXScaledMovFields fields = rx_decode_scaled_mov_fields(b0, rx_next8(d));
+    int displacement = fields.displacement;
+    int base_reg = fields.base_reg;
+    int reg = fields.reg;
+    bool movu = fields.movu;
+    int size = fields.size;
+    bool load = fields.load;
     TCGv address = tcg_temp_new(), value = tcg_temp_new();
 
     rx_sync_pc(d);
@@ -849,6 +814,7 @@ static bool gen_mov_group(RXDecode *d, uint8_t b0)
     int sd = (b0 >> 2) & 3;
     int ss = b0 & 3;
     uint8_t b1;
+    RXMovGroupFields fields;
     int rsrc, rdst, size;
     TCGv value;
 
@@ -856,9 +822,10 @@ static bool gen_mov_group(RXDecode *d, uint8_t b0)
         return false;
     }
     b1 = rx_next8(d);
-    rsrc = (b1 >> 4) & 0xf;
-    rdst = b1 & 0xf;
-    size = 1 << sz;
+    fields = rx_decode_mov_group_fields(b0, b1);
+    rsrc = fields.source_reg;
+    rdst = fields.destination_reg;
+    size = fields.size;
 
     value = tcg_temp_new();
     if(ss == 3 && sd != 3) {
@@ -874,14 +841,13 @@ static bool gen_mov_group(RXDecode *d, uint8_t b0)
 
 static void gen_branch(RXDecode *d, uint8_t opcode)
 {
-    static const int dsp3[] = { 8, 9, 10, 3, 4, 5, 6, 7 };
     int32_t displacement;
     int cond = 14;
 
     if(opcode == 0x04) {
         displacement = (int32_t)rx_imm(d, 3);
     } else if(opcode >= 0x08 && opcode <= 0x1f) {
-        displacement = dsp3[opcode & 7];
+        displacement = rx_branch_short_displacement(opcode);
         if(opcode >= 0x10) {
             cond = (opcode >> 3) & 1;
         }
@@ -1026,16 +992,6 @@ static bool gen_reg_branch(RXDecode *d)
     return true;
 }
 
-static int memex_size(int mx)
-{
-    return mx == 2 ? 4 : mx == 0 ? 1 : 2;
-}
-
-static bool memex_signed(int mx)
-{
-    return mx != 3;
-}
-
 /* 0x06: MEMEX group. */
 static bool gen_memex(RXDecode *d)
 {
@@ -1044,8 +1000,8 @@ static bool gen_memex(RXDecode *d)
     int grp = (b1 >> 4) & 3;
     int op = (b1 >> 2) & 3;
     int ss = b1 & 3;
-    int size = memex_size(mx);
-    bool is_signed = memex_signed(mx);
+    int size = rx_memex_size(mx);
+    bool is_signed = rx_memex_signed(mx);
 
     if(grp == 2) {
         uint8_t op2 = rx_next8(d);

@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "cpu.h"
+#include "rx-decode.h"
 #include "helper.h"
 #include "arch_callbacks.h"
 
@@ -183,14 +184,16 @@ static void rx_write_mem(CPUState *env, int ex, uint32_t addr, int size, uint32_
 
 static uint32_t rx_apply_size(uint32_t value, int size, int is_signed)
 {
-    switch(size) {
-        case 1:
-            return is_signed ? (uint32_t)(int32_t)(int8_t)value : (value & 0xffu);
-        case 2:
-            return is_signed ? (uint32_t)(int32_t)(int16_t)value : (value & 0xffffu);
-        default:
-            return value;
+    if(is_signed && size < 4) {
+        return rx_sign_extend(value, size);
     }
+    if(size == 1) {
+        return value & 0xffu;
+    }
+    if(size == 2) {
+        return value & 0xffffu;
+    }
+    return value;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -279,29 +282,7 @@ static void rx_set_zc(CPUState *env, int ex, int z, int c)
 
 static int rx_condition_true(CPUState *env, int cond)
 {
-    int c = (env->psw & PSW_CARRY) != 0;
-    int z = (env->psw & PSW_ZERO) != 0;
-    int s = (env->psw & PSW_SIGN) != 0;
-    int o = (env->psw & PSW_OVERFLOW) != 0;
-
-    switch(cond & 15) {
-        case 0: return z;
-        case 1: return !z;
-        case 2: return c;
-        case 3: return !c;
-        case 4: return c && !z;
-        case 5: return !(c && !z);
-        case 6: return !s;
-        case 7: return s;
-        case 8: return !(s ^ o);
-        case 9: return s ^ o;
-        case 10: return !((s ^ o) || z);
-        case 11: return (s ^ o) || z;
-        case 12: return o;
-        case 13: return !o;
-        case 14: return 1;
-        default: return 0;
-    }
+    return rx_condition_true_bits(env->psw, cond);
 }
 
 static uint32_t rx_do_add(CPUState *env, int ex, uint32_t dst, uint32_t src, int cin)
@@ -1022,12 +1003,12 @@ static int64_t rx_read_imm(RXReader *r, int im)
         case 0:
             return (int32_t)rx_next32(r);
         case 1:
-            return (int8_t)rx_next8(r);
+            return (int32_t)rx_sign_extend(rx_next8(r), 1);
         case 2:
-            return (int16_t)rx_next16(r);
+            return (int32_t)rx_sign_extend(rx_next16(r), 2);
         default: {
             uint32_t v = (uint32_t)rx_next8(r) | ((uint32_t)rx_next8(r) << 8) | ((uint32_t)rx_next8(r) << 16);
-            return (int32_t)(v << 8) >> 8;
+            return (int32_t)rx_sign_extend(v, 3);
         }
     }
 }
@@ -1067,16 +1048,6 @@ static void rx_disp_store(RXReader *r, int ex, int type, int reg, int size, uint
     rx_write_mem(r->env, ex, rx_disp_address(r, type, reg, size), size, v);
 }
 
-static int rx_memex_size(int mx)
-{
-    return (mx == 2) ? 4 : ((mx == 0) ? 1 : 2);
-}
-
-static int rx_memex_signed(int mx)
-{
-    return mx != 3;
-}
-
 /* Privileged instruction exception, raised in user mode (PSW.PM = 1). The
  * saved PC is the faulting instruction itself (instruction canceling type). */
 static void rx_raise_privileged(CPUState *env)
@@ -1096,7 +1067,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
     uint32_t jump = 0;
     int has_jump = 0;
     int result = 0;
-    static const int dsp3_map[8] = { 8, 9, 10, 3, 4, 5, 6, 7 };
+
 
 #define GETR(n) rx_get_r(env, (n))
 #define SETR(n, v)                 \
@@ -1113,11 +1084,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
     /* 0x40-0x5F: register/memory (unsigned byte) ALU group. */
     if(b0 >= 0x40 && b0 <= 0x5f) {
-        uint8_t b1 = rx_next8(&r);
-        int rsrc = (b1 >> 4) & 0xf;
-        int rdst = b1 & 0xf;
-        int ooo = (b0 >> 2) & 7;
-        int ss = b0 & 3;
+        RXAluGroupFields fields = rx_decode_alu_group_fields(b0, rx_next8(&r));
+        int rsrc = fields.source_reg;
+        int rdst = fields.destination_reg;
+        int ooo = fields.operation;
+        int ss = fields.source_mode;
 
         if(ooo >= 6) {
             int size = (ooo == 6) ? 1 : 2;
@@ -1151,15 +1122,13 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
     /* 0x80-0xBF: MOV/MOVU with a 5-bit scaled displacement. */
     if(b0 >= 0x80 && b0 <= 0xbf) {
-        uint8_t b1 = rx_next8(&r);
-        int size_kind = (b0 >> 4) & 7;
-        int n = ((b0 & 7) << 2) | ((b1 >> 6) & 2) | ((b1 >> 3) & 1);
-        int base_reg = (b1 >> 4) & 7;
-        int reg = b1 & 7;
-        int movu = (size_kind == 3);
-        int size = movu ? (((b0 & 8) != 0) ? 2 : 1) : (1 << size_kind);
-        int load = movu || ((b0 & 8) != 0);
-        uint32_t addr = GETR(base_reg) + (uint32_t)(n * size);
+        RXScaledMovFields fields = rx_decode_scaled_mov_fields(b0, rx_next8(&r));
+        uint32_t addr = GETR(fields.base_reg) +
+                        (uint32_t)(fields.displacement * fields.size);
+        int reg = fields.reg;
+        int size = fields.size;
+        bool movu = fields.movu;
+        bool load = fields.load;
 
         if(load) {
             rx_disp_store(&r, ex, 3, reg, size, rx_read_mem(env, ex, addr, size, !movu), !movu);
@@ -1172,19 +1141,19 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
     /* 0xC0-0xEF: MOV group. */
     if(b0 >= 0xc0 && b0 <= 0xef) {
-        int sz = (b0 >> 4) & 3;
-        int sd = (b0 >> 2) & 3;
-        int ss = b0 & 3;
         uint8_t b1 = rx_next8(&r);
-        int rsrc = (b1 >> 4) & 0xf;
-        int rdst = b1 & 0xf;
+        RXMovGroupFields fields = rx_decode_mov_group_fields(b0, b1);
 
-        if(sz == 3) {
+        if(!fields.valid) {
             result = -1;
             goto done;
         }
 
-        int size = 1 << sz;
+        int rsrc = fields.source_reg;
+        int rdst = fields.destination_reg;
+        int sd = fields.destination_mode;
+        int ss = fields.source_mode;
+        int size = fields.size;
         if(ss == 3 && sd != 3) {
             rx_disp_store(&r, ex, sd, rsrc, size, GETR(rdst), 1);
         } else {
@@ -1223,7 +1192,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
         case 0x08: case 0x09: case 0x0a: case 0x0b:
         case 0x0c: case 0x0d: case 0x0e: case 0x0f: /* BRA.S */
-            SET_JUMP(pc + dsp3_map[b0 & 7]);
+            SET_JUMP(pc + rx_branch_short_displacement(b0));
             break;
 
         case 0x10: case 0x11: case 0x12: case 0x13:
@@ -1231,7 +1200,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         case 0x18: case 0x19: case 0x1a: case 0x1b:
         case 0x1c: case 0x1d: case 0x1e: case 0x1f: /* BNE.S */
             if(rx_condition_true(env, (b0 >> 3) & 1)) {
-                SET_JUMP(pc + dsp3_map[b0 & 7]);
+                SET_JUMP(pc + rx_branch_short_displacement(b0));
             }
             break;
 
