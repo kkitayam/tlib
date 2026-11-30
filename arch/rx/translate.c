@@ -120,7 +120,22 @@ static void gen_arithmetic_flags(TCGv dst, TCGv src, TCGv result, bool subtract)
     tcg_temp_free(abs_overflow); \
     tcg_temp_free(abs_zero); \
 } while(0)
+#define RX_ALU_SAT(result, dst, src) do { \
+    TCGv sat_zero = tcg_const_tl(0), sat_sign = tcg_temp_new(); \
+    TCGv sat_overflow = tcg_temp_new(); \
+    TCGv sat_max = tcg_const_tl(INT32_MAX), sat_min = tcg_const_tl(INT32_MIN); \
+    tcg_gen_andi_tl(sat_sign, cpu_psw, PSW_SIGN); \
+    tcg_gen_andi_tl(sat_overflow, cpu_psw, PSW_OVERFLOW); \
+    tcg_gen_movcond_tl(TCG_COND_NE, (result), sat_sign, sat_zero, sat_max, sat_min); \
+    tcg_gen_movcond_tl(TCG_COND_NE, (result), sat_overflow, sat_zero, (result), (dst)); \
+    tcg_temp_free(sat_min); \
+    tcg_temp_free(sat_max); \
+    tcg_temp_free(sat_overflow); \
+    tcg_temp_free(sat_sign); \
+    tcg_temp_free(sat_zero); \
+} while(0)
 #include "rx-alu-template.inc"
+#undef RX_ALU_SAT
 #undef RX_ALU_ABS
 #undef RX_ALU_NOT
 #undef RX_ALU_XOR
@@ -269,31 +284,12 @@ static void gen_rotate_carry(int reg, bool left)
 
 static void gen_unary(int op, int src_reg, int dst_reg)
 {
-    TCGv src = tcg_temp_new(), result = tcg_temp_new(), zero = tcg_const_tl(0);
+    static const uint8_t alu_operation[] = { 7, 1, 8, 9 };
+    TCGv src = tcg_temp_new();
+
     gen_read_reg(src, src_reg);
-    if(op == 0) {
-        tcg_temp_free(result);
-        result = gen_alu_values(NULL, 0, 7, src, src);
-    } else if(op == 1) {
-        tcg_temp_free(result);
-        result = gen_alu_values(NULL, 0, 1, zero, src);
-    } else if(op == 2) {
-        tcg_temp_free(result);
-        result = gen_alu_values(NULL, 0, 8, src, src);
-    } else {
-        TCGv sign = tcg_temp_new(), overflow = tcg_temp_new();
-        TCGv max = tcg_const_tl(INT32_MAX), min = tcg_const_tl(INT32_MIN);
-        tcg_gen_andi_tl(sign, cpu_psw, PSW_SIGN);
-        tcg_gen_andi_tl(overflow, cpu_psw, PSW_OVERFLOW);
-        tcg_gen_movcond_tl(TCG_COND_NE, result, sign, zero, max, min);
-        tcg_gen_movcond_tl(TCG_COND_NE, result, overflow, zero, result, src);
-        tcg_temp_free(min);
-        tcg_temp_free(max);
-        tcg_temp_free(overflow);
-        tcg_temp_free(sign);
-    }
+    TCGv result = gen_alu_values(NULL, 0, alu_operation[op & 3], src, src);
     gen_write_reg(dst_reg, result);
-    tcg_temp_free(zero);
     tcg_temp_free(result);
     tcg_temp_free(src);
 }
