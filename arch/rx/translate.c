@@ -258,7 +258,10 @@ static void gen_unary(int op, int src_reg, int dst_reg)
 {
     TCGv src = tcg_temp_new(), result = tcg_temp_new(), zero = tcg_const_tl(0);
     gen_read_reg(src, src_reg);
-    if(op == 1) {
+    if(op == 0) {
+        tcg_temp_free(result);
+        result = gen_alu_values(NULL, 0, 7, src, src);
+    } else if(op == 1) {
         tcg_temp_free(result);
         result = gen_alu_values(NULL, 0, 1, zero, src);
     } else if(op == 2) {
@@ -334,30 +337,6 @@ static void gen_bit_imm(int op, int bit, int reg)
     tcg_temp_free(value);
 }
 
-static void gen_reg_logic(int op, int src_reg, int dst_reg)
-{
-    TCGv src = tcg_temp_new();
-    TCGv result;
-
-    gen_read_reg(src, src_reg);
-    if(op == 0x3b) {
-        result = gen_alu_values(NULL, 0, 7, src, src);
-    } else {
-        result = tcg_temp_new();
-        gen_read_reg(result, dst_reg);
-        if(op == 0x33) {
-            tcg_gen_and_tl(result, result, src);
-        } else {
-            tcg_gen_xor_tl(result, result, src);
-        }
-        gen_sz_flags(result);
-    }
-    if(op != 0x33) {
-        gen_write_reg(dst_reg, result);
-    }
-    tcg_temp_free(result);
-    tcg_temp_free(src);
-}
 
 static void gen_condition(TCGv result, int cond)
 {
@@ -1299,7 +1278,7 @@ static bool gen_unary_group(RXDecode *d)
 
     switch(hi) {
         case 0:
-            gen_reg_logic(0x3b, lo, lo);
+            gen_unary(0, lo, lo);
             return true;
         case 1:
             gen_unary(1, lo, lo);
@@ -1727,7 +1706,7 @@ static bool gen_extended_0xfc(RXDecode *d)
                 gen_unary(b1 == 0x07 ? 1 : 2, rsrc, rdst);
                 return true;
             case 0x3b:
-                gen_reg_logic(0x3b, rsrc, rdst);
+                gen_unary(0, rsrc, rdst);
                 return true;
             case 0x03: case 0x0b:
             case 0x13: case 0x17: case 0x1b: case 0x1f:
