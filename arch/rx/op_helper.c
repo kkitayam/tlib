@@ -2033,8 +2033,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
         case 0xfd: {
             uint8_t b1 = rx_next8(&r);
+            RXFDOpcodeClass kind = rx_classify_fd_opcode(b1);
 
-            if(rx_classify_fd_opcode(b1) == RX_FD_DSP) {
+            if(kind == RX_FD_DSP) {
                 uint8_t b2 = rx_next8(&r);
                 int selector = (b2 >> 4) & 7;
                 if((b1 == 0x17 && selector != 0 && selector != 1 && selector != 3) ||
@@ -2060,7 +2061,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* Post-increment / pre-decrement moves, MOVCO/MOVLI. */
-            if(rx_classify_fd_opcode(b1) == RX_FD_AUTO_MOVE) {
+            if(kind == RX_FD_AUTO_MOVE) {
                 RXAutoMoveFields fields = rx_decode_auto_move_fields(b1);
                 uint8_t b2 = rx_next8(&r);
                 int base_reg = b2 >> 4;
@@ -2105,14 +2106,15 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* ROTR/ROTL #imm, Rn */
-            if(rx_classify_fd_opcode(b1) == RX_FD_ROTATE_IMMEDIATE) {
-                uint8_t b2 = rx_next8(&r);
-                int count = ((b1 & 1) << 4) | ((b2 >> 4) & 0xf);
-                int rd = b2 & 0xf;
+            if(kind == RX_FD_ROTATE_IMMEDIATE) {
+                RXRotateImmediateFields fields =
+                    rx_decode_rotate_immediate_fields(b1, rx_next8(&r));
+                int rd = fields.destination_reg;
+                int count = fields.count;
                 uint32_t v = GETR(rd);
                 int carry;
                 for(int i = 0; i < count; i++) {
-                    if(b1 & 2) {
+                    if(fields.left) {
                         v = (v << 1) | (v >> 31);
                     } else {
                         v = (v >> 1) | (v << 31);
@@ -2120,18 +2122,19 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 }
                 /* The output bit is the destination bit after the rotation,
                  * including a rotation amount of zero. */
-                carry = (b1 & 2) ? ((v & 1) != 0) : ((v >> 31) != 0);
+                carry = fields.left ? ((v & 1) != 0) : ((v >> 31) != 0);
                 rx_set_szc(env, ex, v, 4, carry);
                 SETR(rd, v);
                 break;
             }
 
-            if(rx_classify_fd_opcode(b1) == RX_FD_FPU_IMMEDIATE) { /* Floating-point operation #imm32, Rn */
+            if(kind == RX_FD_FPU_IMMEDIATE) { /* Floating-point operation #imm32, Rn */
                 uint8_t b2 = rx_next8(&r);
+                RXFpuImmediateFields fields = rx_decode_fpu_immediate_fields(b2);
                 uint32_t imm = rx_next32(&r);
-                int rd = b2 & 0xf;
+                int rd = fields.destination_reg;
                 uint32_t dst = GETR(rd);
-                switch(b2 >> 4) {
+                switch(fields.operation) {
                     case 0: SETR(rd, rx_fpu(env, RX_FPU_SUB, dst, imm)); break;
                     case 1: if(ex) rx_do_fcmp(env, dst, imm, NULL); break;
                     case 2: case 3: case 4: SETR(rd, rx_fpu(env, b2 >> 4, dst, imm)); break;
@@ -2140,7 +2143,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 break;
             }
 
-            if(rx_classify_fd_opcode(b1) == RX_FD_SAVE_RESTORE) { /* SAVE/RSTR */
+            if(kind == RX_FD_SAVE_RESTORE) { /* SAVE/RSTR */
                 uint8_t b2;
                 int sub;
                 if(!env->is_v3) {
@@ -2182,11 +2185,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* BMCnd/BNOT #imm:5, Rn */
-            if(rx_classify_fd_opcode(b1) == RX_FD_BMC) {
-                uint8_t b2 = rx_next8(&r);
-                int bit = b1 & 0x1f;
-                int cond = (b2 >> 4) & 0xf;
-                int rd = b2 & 0xf;
+            if(kind == RX_FD_BMC) {
+                RXBmcFields fields = rx_decode_bmc_fields(b1, rx_next8(&r));
+                int bit = fields.bit_index;
+                int cond = fields.condition;
+                int rd = fields.destination_reg;
                 uint32_t value = GETR(rd);
 
                 if(cond == 15) {
@@ -2201,7 +2204,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* Immediate ALU / STZ / STNZ / MVTC #imm, CR */
-            if(rx_classify_fd_opcode(b1) == RX_FD_IMMEDIATE_GROUP) {
+            if(kind == RX_FD_IMMEDIATE_GROUP) {
                 int im = (b1 >> 2) & 3;
                 uint8_t b2 = rx_next8(&r);
 
@@ -2352,7 +2355,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     break;
                 }
                 default:
-                    if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE) {
+                    if(kind == RX_FD_SHIFT_IMMEDIATE) {
                         RXShiftImmediateFields fields =
                             rx_decode_shift_immediate_fields(b1, rx_next8(&r));
                         rx_do_shift(env, ex, fields.kind, fields.count,

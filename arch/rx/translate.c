@@ -1755,9 +1755,10 @@ static bool gen_extended_0xfc(RXDecode *d)
 static bool gen_extended_0xfd(RXDecode *d)
 {
     uint8_t b1 = rx_next8(d);
+    RXFDOpcodeClass kind = rx_classify_fd_opcode(b1);
 
     /* DSP instructions. */
-    if(rx_classify_fd_opcode(b1) == RX_FD_DSP) {
+    if(kind == RX_FD_DSP) {
         uint8_t b2 = rx_next8(d);
         int selector = (b2 >> 4) & 7;
 
@@ -1815,7 +1816,7 @@ static bool gen_extended_0xfd(RXDecode *d)
     }
 
     /* Post-increment / pre-decrement moves. Link-flag forms use the interpreter. */
-    if(rx_classify_fd_opcode(b1) == RX_FD_AUTO_MOVE) {
+    if(kind == RX_FD_AUTO_MOVE) {
         RXAutoMoveFields fields = rx_decode_auto_move_fields(b1);
         uint8_t b2;
         int base_reg, data_reg;
@@ -1852,22 +1853,23 @@ static bool gen_extended_0xfd(RXDecode *d)
     }
 
     /* ROTR/ROTL #imm, Rn */
-    if(rx_classify_fd_opcode(b1) == RX_FD_ROTATE_IMMEDIATE) {
-        uint8_t b2 = rx_next8(d);
-        int count = ((b1 & 1) << 4) | (b2 >> 4);
-        TCGv value = tcg_const_tl(count);
+    if(kind == RX_FD_ROTATE_IMMEDIATE) {
+        RXRotateImmediateFields fields =
+            rx_decode_rotate_immediate_fields(b1, rx_next8(d));
+        TCGv value = tcg_const_tl(fields.count);
 
-        gen_rotate(b2 & 15, value, (b1 & 2) != 0);
+        gen_rotate(fields.destination_reg, value, fields.left);
         tcg_temp_free(value);
         return true;
     }
 
     /* Floating-point operation #imm32, Rn */
-    if(rx_classify_fd_opcode(b1) == RX_FD_FPU_IMMEDIATE) {
+    if(kind == RX_FD_FPU_IMMEDIATE) {
         uint8_t b2 = rx_next8(d);
-        int op = b2 >> 4;
+        RXFpuImmediateFields fields = rx_decode_fpu_immediate_fields(b2);
+        int op = fields.operation;
         uint32_t immediate;
-        int rd = b2 & 15;
+        int rd = fields.destination_reg;
         TCGv src, dst;
 
         if(op > RX_FPU_DIV) {
@@ -1894,20 +1896,21 @@ static bool gen_extended_0xfd(RXDecode *d)
     }
 
     /* SAVE/RSTR are still executed by the interpreter. */
-    if(rx_classify_fd_opcode(b1) == RX_FD_SAVE_RESTORE) {
+    if(kind == RX_FD_SAVE_RESTORE) {
         return false;
     }
 
     /* BMCnd/BNOT #imm:5, Rn */
-    if(rx_classify_fd_opcode(b1) == RX_FD_BMC) {
-        uint8_t b2 = rx_next8(d);
+    if(kind == RX_FD_BMC) {
+        RXBmcFields fields = rx_decode_bmc_fields(b1, rx_next8(d));
 
-        gen_bit_cond_value(gen_reg(b2 & 15), b1 & 0x1f, b2 >> 4);
+        gen_bit_cond_value(gen_reg(fields.destination_reg),
+                           fields.bit_index, fields.condition);
         return true;
     }
 
     /* Immediate ALU / STZ / STNZ / MVTC #imm, CR */
-    if(rx_classify_fd_opcode(b1) == RX_FD_IMMEDIATE_GROUP) {
+    if(kind == RX_FD_IMMEDIATE_GROUP) {
         int im = (b1 >> 2) & 3;
         uint8_t b2 = rx_next8(d);
 
@@ -2031,7 +2034,7 @@ static bool gen_extended_0xfd(RXDecode *d)
             return true;
         }
         default:
-            if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE) {
+            if(kind == RX_FD_SHIFT_IMMEDIATE) {
                 RXShiftImmediateFields fields =
                     rx_decode_shift_immediate_fields(b1, rx_next8(d));
 

@@ -188,6 +188,33 @@ static int test_shift_immediate_fields(void)
     return 0;
 }
 
+static int test_extended_fd_fields(void)
+{
+    for(unsigned opcode = 0x6c; opcode <= 0x6f; opcode++) {
+        for(unsigned operands = 0; operands < 256; operands++) {
+            RXRotateImmediateFields f =
+                rx_decode_rotate_immediate_fields((uint8_t)opcode, (uint8_t)operands);
+            CHECK(f.count == (((opcode & 1) << 4) | (operands >> 4)));
+            CHECK(f.destination_reg == (operands & 15));
+            CHECK(f.left == ((opcode & 2) != 0));
+        }
+    }
+    for(unsigned operands = 0; operands < 256; operands++) {
+        RXFpuImmediateFields f = rx_decode_fpu_immediate_fields((uint8_t)operands);
+        CHECK(f.operation == (operands >> 4));
+        CHECK(f.destination_reg == (operands & 15));
+    }
+    for(unsigned opcode = 0xe0; opcode <= 0xff; opcode++) {
+        for(unsigned operands = 0; operands < 256; operands++) {
+            RXBmcFields f = rx_decode_bmc_fields((uint8_t)opcode, (uint8_t)operands);
+            CHECK(f.bit_index == (opcode & 0x1f));
+            CHECK(f.condition == (operands >> 4));
+            CHECK(f.destination_reg == (operands & 15));
+        }
+    }
+    return 0;
+}
+
 static int test_branches(void)
 {
     for(unsigned opcode = 0; opcode < 256; opcode++) {
@@ -218,7 +245,8 @@ int main(void)
 {
     if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
        test_fc_fields() || test_auto_move_fields() ||
-       test_shift_immediate_fields() || test_branches()) {
+       test_shift_immediate_fields() || test_extended_fd_fields() ||
+       test_branches()) {
         return 1;
     }
     puts("RX shared decoder tests passed");

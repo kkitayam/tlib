@@ -391,6 +391,54 @@ static inline RXUnaryFields rx_decode_unary_fields(uint8_t operand)
 }
 
 
+
+typedef struct {
+    uint8_t count;
+    uint8_t destination_reg;
+    bool left;
+} RXRotateImmediateFields;
+
+static inline RXRotateImmediateFields rx_decode_rotate_immediate_fields(
+    uint8_t opcode, uint8_t operands)
+{
+    RXRotateImmediateFields fields = {
+        .count = ((opcode & 1) << 4) | (operands >> 4),
+        .destination_reg = operands & 15,
+        .left = (opcode & 2) != 0
+    };
+    return fields;
+}
+
+typedef struct {
+    uint8_t operation;
+    uint8_t destination_reg;
+} RXFpuImmediateFields;
+
+static inline RXFpuImmediateFields rx_decode_fpu_immediate_fields(uint8_t operands)
+{
+    RXFpuImmediateFields fields = {
+        .operation = operands >> 4,
+        .destination_reg = operands & 15
+    };
+    return fields;
+}
+
+typedef struct {
+    uint8_t bit_index;
+    uint8_t condition;
+    uint8_t destination_reg;
+} RXBmcFields;
+
+static inline RXBmcFields rx_decode_bmc_fields(uint8_t opcode, uint8_t operands)
+{
+    RXBmcFields fields = {
+        .bit_index = opcode & 0x1f,
+        .condition = operands >> 4,
+        .destination_reg = operands & 15
+    };
+    return fields;
+}
+
 typedef struct {
     uint8_t kind;
     uint8_t count;
