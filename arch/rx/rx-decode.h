@@ -124,4 +124,108 @@ static inline RXMovGroupFields rx_decode_mov_group_fields(uint8_t opcode,
     return fields;
 }
 
+
+typedef enum {
+    RX_FC_REGISTER_BIT,
+    RX_FC_XCHG,
+    RX_FC_SC,
+    RX_FC_BFMOV,
+    RX_FC_FPU,
+    RX_FC_ALU_MEMORY,
+    RX_FC_BMC,
+    RX_FC_OTHER
+} RXFCOpcodeClass;
+
+static inline RXFCOpcodeClass rx_classify_fc_opcode(uint8_t opcode)
+{
+    unsigned alu_op = opcode >> 2;
+
+    if((opcode & 0xf0) == 0x60) return RX_FC_REGISTER_BIT;
+    if((opcode & 0xfc) == 0x40) return RX_FC_XCHG;
+    if((opcode & 0xf0) == 0xd0) return RX_FC_SC;
+    if(opcode == 0x5a || opcode == 0x5e) return RX_FC_BFMOV;
+    if(opcode >= 0x80 && opcode <= 0xa7) return RX_FC_FPU;
+    if((opcode & 3) != 3 &&
+       (alu_op == 12 || alu_op == 13 || alu_op == 17 || alu_op == 21)) {
+        return RX_FC_ALU_MEMORY;
+    }
+    if(opcode >= 0xe0) return RX_FC_BMC;
+    return RX_FC_OTHER;
+}
+
+typedef enum {
+    RX_FD_DSP,
+    RX_FD_AUTO_MOVE,
+    RX_FD_ROTATE_IMMEDIATE,
+    RX_FD_FPU_IMMEDIATE,
+    RX_FD_SAVE_RESTORE,
+    RX_FD_BMC,
+    RX_FD_IMMEDIATE_GROUP,
+    RX_FD_SHIFT_IMMEDIATE,
+    RX_FD_OTHER
+} RXFDOpcodeClass;
+
+static inline RXFDOpcodeClass rx_classify_fd_opcode(uint8_t opcode)
+{
+    if(opcode <= 0x0f || opcode == 0x17 || opcode == 0x18 ||
+       opcode == 0x19 || opcode == 0x1e || opcode == 0x1f ||
+       (opcode >= 0x44 && opcode <= 0x4f)) {
+        return RX_FD_DSP;
+    }
+    if((opcode >= 0x20 && opcode <= 0x2f) || opcode == 0x38 ||
+       opcode == 0x39 || opcode == 0x3c || opcode == 0x3d) {
+        return RX_FD_AUTO_MOVE;
+    }
+    if(opcode >= 0x6c && opcode <= 0x6f) return RX_FD_ROTATE_IMMEDIATE;
+    if(opcode == 0x72) return RX_FD_FPU_IMMEDIATE;
+    if(opcode == 0x76) return RX_FD_SAVE_RESTORE;
+    if(opcode >= 0xe0) return RX_FD_BMC;
+    if((opcode & 0xf0) == 0x70) return RX_FD_IMMEDIATE_GROUP;
+    if((opcode & 0xe0) == 0x80 || (opcode & 0xe0) == 0xa0 ||
+       (opcode & 0xe0) == 0xc0) {
+        return RX_FD_SHIFT_IMMEDIATE;
+    }
+    return RX_FD_OTHER;
+}
+
+typedef struct {
+    uint8_t mode;
+    uint8_t size_code;
+    uint8_t index_reg;
+    uint8_t base_reg;
+    uint8_t data_reg;
+} RXIndexedMovFields;
+
+static inline RXIndexedMovFields rx_decode_indexed_mov_fields(uint8_t first,
+                                                               uint8_t second)
+{
+    RXIndexedMovFields fields = {
+        .mode = first >> 6,
+        .size_code = (first >> 4) & 3,
+        .index_reg = first & 15,
+        .base_reg = second >> 4,
+        .data_reg = second & 15
+    };
+    return fields;
+}
+
+typedef struct {
+    uint8_t operation;
+    uint8_t destination_reg;
+    uint8_t source_a;
+    uint8_t source_b;
+} RXThreeRegFields;
+
+static inline RXThreeRegFields rx_decode_three_reg_fields(uint8_t first,
+                                                           uint8_t second)
+{
+    RXThreeRegFields fields = {
+        .operation = first >> 4,
+        .destination_reg = first & 15,
+        .source_a = second >> 4,
+        .source_b = second & 15
+    };
+    return fields;
+}
+
 #endif /* RX_DECODE_H */

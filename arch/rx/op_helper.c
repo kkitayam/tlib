@@ -1853,7 +1853,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             uint8_t b2 = rx_next8(&r);
 
             /* BSET/BCLR/BTST/BNOT Rsrc, <dst> (register bit index). */
-            if((b1 & 0xf0) == 0x60) {
+            if(rx_classify_fc_opcode(b1) == RX_FC_REGISTER_BIT) {
                 int bit_op = (b1 >> 2) & 3;
                 int sd = b1 & 3;
                 int bdst = (b2 >> 4) & 0xf;
@@ -1891,7 +1891,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* XCHG Rsrc, Rdst */
-            if((b1 & 0xfc) == 0x40) {
+            if(rx_classify_fc_opcode(b1) == RX_FC_XCHG) {
                 int ss = b1 & 3;
                 int xsrc = (b2 >> 4) & 0xf;
                 int xdst = b2 & 0xf;
@@ -1909,7 +1909,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* SC<cond>.sz */
-            if((b1 & 0xf0) == 0xd0) {
+            if(rx_classify_fc_opcode(b1) == RX_FC_SC) {
                 int sz = (b1 >> 2) & 3;
                 int sd = b1 & 3;
                 int cond = b2 & 0xf;
@@ -1922,7 +1922,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* BFMOV/BFMOVZ (RXv3) */
-            if(b1 == 0x5a || b1 == 0x5e) {
+            if(rx_classify_fc_opcode(b1) == RX_FC_BFMOV) {
                 uint16_t field;
                 int slsb, dlsb, width;
                 int bsrc, bdst;
@@ -1950,7 +1950,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* Single-precision FPU register/memory operations. */
-            if(b1 >= 0x80 && b1 <= 0xa7) {
+            if(rx_classify_fc_opcode(b1) == RX_FC_FPU) {
                 int fop = b1 >> 2;
                 int fsd = b1 & 3;
                 int fsrc_reg = (b2 >> 4) & 0xf;
@@ -1973,11 +1973,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* ALU operations with an unsigned-byte memory operand. */
-            {
+            if(rx_classify_fc_opcode(b1) == RX_FC_ALU_MEMORY) {
                 int alu_op = b1 >> 2;
                 int alu_sd = b1 & 3;
-                if(alu_sd != 3 &&
-                   (alu_op == 12 || alu_op == 13 || alu_op == 17 || alu_op == 21)) {
                     int asrc = (b2 >> 4) & 0xf;
                     int adst = b2 & 0xf;
                     uint32_t address = rx_disp_address(&r, alu_sd, asrc, 1);
@@ -2006,7 +2004,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* BMCnd/BNOT with immediate bit index. */
-            if(b1 >= 0xe0) {
+            if(rx_classify_fc_opcode(b1) == RX_FC_BMC) {
                 int bmc_sd = b1 & 3;
                 int bmc_bit = (b1 >> 2) & 7;
                 int bmc_cond = b2 & 0xf;
@@ -2127,8 +2125,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         case 0xfd: {
             uint8_t b1 = rx_next8(&r);
 
-            if(b1 <= 0x0f || b1 == 0x17 || b1 == 0x18 || b1 == 0x19 || b1 == 0x1e || b1 == 0x1f ||
-               (b1 >= 0x44 && b1 <= 0x4f)) {
+            if(rx_classify_fd_opcode(b1) == RX_FD_DSP) {
                 uint8_t b2 = rx_next8(&r);
                 int selector = (b2 >> 4) & 7;
                 if((b1 == 0x17 && selector != 0 && selector != 1 && selector != 3) ||
@@ -2154,7 +2151,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* Post-increment / pre-decrement moves, MOVCO/MOVLI. */
-            if((b1 >= 0x20 && b1 <= 0x2f) || b1 == 0x38 || b1 == 0x39 || b1 == 0x3c || b1 == 0x3d) {
+            if(rx_classify_fd_opcode(b1) == RX_FD_AUTO_MOVE) {
                 uint8_t b2 = rx_next8(&r);
                 int base_reg = (b2 >> 4) & 0xf;
                 int data_reg = b2 & 0xf;
@@ -2212,7 +2209,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* ROTR/ROTL #imm, Rn */
-            if(b1 >= 0x6c && b1 <= 0x6f) {
+            if(rx_classify_fd_opcode(b1) == RX_FD_ROTATE_IMMEDIATE) {
                 uint8_t b2 = rx_next8(&r);
                 int count = ((b1 & 1) << 4) | ((b2 >> 4) & 0xf);
                 int rd = b2 & 0xf;
@@ -2233,7 +2230,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 break;
             }
 
-            if(b1 == 0x72) { /* Floating-point operation #imm32, Rn */
+            if(rx_classify_fd_opcode(b1) == RX_FD_FPU_IMMEDIATE) { /* Floating-point operation #imm32, Rn */
                 uint8_t b2 = rx_next8(&r);
                 uint32_t imm = rx_next32(&r);
                 int rd = b2 & 0xf;
@@ -2247,7 +2244,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 break;
             }
 
-            if(b1 == 0x76) { /* SAVE/RSTR */
+            if(rx_classify_fd_opcode(b1) == RX_FD_SAVE_RESTORE) { /* SAVE/RSTR */
                 uint8_t b2;
                 int sub;
                 if(!env->is_v3) {
@@ -2289,7 +2286,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* BMCnd/BNOT #imm:5, Rn */
-            if(b1 >= 0xe0) {
+            if(rx_classify_fd_opcode(b1) == RX_FD_BMC) {
                 uint8_t b2 = rx_next8(&r);
                 int bit = b1 & 0x1f;
                 int cond = (b2 >> 4) & 0xf;
@@ -2308,7 +2305,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             }
 
             /* Immediate ALU / STZ / STNZ / MVTC #imm, CR */
-            if((b1 & 0xf0) == 0x70) {
+            if(rx_classify_fd_opcode(b1) == RX_FD_IMMEDIATE_GROUP) {
                 int im = (b1 >> 2) & 3;
                 uint8_t b2 = rx_next8(&r);
 
@@ -2459,15 +2456,18 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     break;
                 }
                 default:
-                    if((b1 & 0xe0) == 0x80) { /* SHLR #imm, Rsrc, Rdst */
+                    if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE &&
+                       (b1 & 0xe0) == 0x80) { /* SHLR #imm, Rsrc, Rdst */
                         int count = ((b1 >> 4) & 1) * 16 + (b1 & 0xf);
                         uint8_t b2 = rx_next8(&r);
                         rx_do_shift(env, ex, 0, count, (b2 >> 4) & 0xf, b2 & 0xf);
-                    } else if((b1 & 0xe0) == 0xa0) { /* SHAR #imm */
+                    } else if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE &&
+                              (b1 & 0xe0) == 0xa0) { /* SHAR #imm */
                         int count = ((b1 >> 4) & 1) * 16 + (b1 & 0xf);
                         uint8_t b2 = rx_next8(&r);
                         rx_do_shift(env, ex, 1, count, (b2 >> 4) & 0xf, b2 & 0xf);
-                    } else if((b1 & 0xe0) == 0xc0) { /* SHLL #imm */
+                    } else if(rx_classify_fd_opcode(b1) == RX_FD_SHIFT_IMMEDIATE &&
+                              (b1 & 0xe0) == 0xc0) { /* SHLL #imm */
                         int count = ((b1 >> 4) & 1) * 16 + (b1 & 0xf);
                         uint8_t b2 = rx_next8(&r);
                         rx_do_shift(env, ex, 2, count, (b2 >> 4) & 0xf, b2 & 0xf);
@@ -2490,11 +2490,12 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         case 0xfe: { /* Indexed register-indirect MOV/MOVU */
             uint8_t b1 = rx_next8(&r);
             uint8_t b2 = rx_next8(&r);
-            int mode = (b1 >> 6) & 3;
-            int sz = (b1 >> 4) & 3;
-            int isrc = b1 & 0xf;
-            int bsrc = (b2 >> 4) & 0xf;
-            int rdst = b2 & 0xf;
+            RXIndexedMovFields fields = rx_decode_indexed_mov_fields(b1, b2);
+            int mode = fields.mode;
+            int sz = fields.size_code;
+            int isrc = fields.index_reg;
+            int bsrc = fields.base_reg;
+            int rdst = fields.data_reg;
             int size;
             uint32_t addr;
 
@@ -2521,10 +2522,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         case 0xff: { /* Three-register ALU */
             uint8_t b1 = rx_next8(&r);
             uint8_t b2 = rx_next8(&r);
-            int op = (b1 >> 4) & 0xf;
-            int rdst = b1 & 0xf;
-            int srca = (b2 >> 4) & 0xf;
-            int srcb = b2 & 0xf;
+            RXThreeRegFields fields = rx_decode_three_reg_fields(b1, b2);
+            int op = fields.operation;
+            int rdst = fields.destination_reg;
+            int srca = fields.source_a;
+            int srcb = fields.source_b;
             uint32_t a = GETR(srca);
             uint32_t b = GETR(srcb);
 
