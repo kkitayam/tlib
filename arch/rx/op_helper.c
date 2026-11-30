@@ -332,6 +332,49 @@ static uint32_t rx_do_sub(CPUState *env, int ex, uint32_t dst, uint32_t src, int
 #undef RX_ALU_VALUE_TYPE
 
 
+#define RX_EXT_VALUE_TYPE uint32_t
+#define RX_EXT_CONTEXT_TYPE CPUState *
+#define RX_EXT_FUNCTION rx_do_extended_result
+#define RX_EXT_TEMP() 0u
+#define RX_EXT_FREE(value) ((void)(value))
+#define RX_EXT_READ_REG(context, reg, value) ((value) = rx_get_r((context), (reg)))
+#define RX_EXT_WRITE_REG(context, reg, value) rx_set_r((context), (reg), (value))
+#define RX_EXT_MAX(result, dst, src) \
+    ((result) = (int32_t)(dst) > (int32_t)(src) ? (dst) : (src))
+#define RX_EXT_MIN(result, dst, src) \
+    ((result) = (int32_t)(dst) < (int32_t)(src) ? (dst) : (src))
+#define RX_EXT_MUL_SIGNED(result, high, dst, src) do { \
+    int64_t product = (int64_t)(int32_t)(dst) * (int64_t)(int32_t)(src); \
+    (result) = (uint32_t)product; \
+    (high) = (uint32_t)((uint64_t)product >> 32); \
+} while(0)
+#define RX_EXT_MUL_UNSIGNED(result, high, dst, src) do { \
+    uint64_t product = (uint64_t)(dst) * (uint64_t)(src); \
+    (result) = (uint32_t)product; \
+    (high) = (uint32_t)(product >> 32); \
+} while(0)
+#define RX_EXT_AND(result, dst, src) ((result) = (dst) & (src))
+#define RX_EXT_XOR(result, dst, src) ((result) = (dst) ^ (src))
+#define RX_EXT_UPDATE_SZ(context, ex, result) rx_set_sz((context), (ex), (result), 4)
+#define RX_EXT_CONDITIONAL_MOVE(result, context, ex, condition, src, dst) \
+    ((result) = rx_condition_true((context), (condition)) ? (src) : (dst))
+#include "rx-extended-template.inc"
+#undef RX_EXT_CONDITIONAL_MOVE
+#undef RX_EXT_UPDATE_SZ
+#undef RX_EXT_XOR
+#undef RX_EXT_AND
+#undef RX_EXT_MUL_UNSIGNED
+#undef RX_EXT_MUL_SIGNED
+#undef RX_EXT_MIN
+#undef RX_EXT_MAX
+#undef RX_EXT_WRITE_REG
+#undef RX_EXT_READ_REG
+#undef RX_EXT_FREE
+#undef RX_EXT_TEMP
+#undef RX_EXT_FUNCTION
+#undef RX_EXT_CONTEXT_TYPE
+#undef RX_EXT_VALUE_TYPE
+
 static void rx_do_div(CPUState *env, int ex, int rd, uint32_t src, int is_signed)
 {
     uint32_t dst = rx_get_r(env, rd);
@@ -1250,41 +1293,18 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     case 0x02:
                         SETR(rdst, rx_do_add(env, ex, dst, src, (env->psw & PSW_CARRY) != 0));
                         break;
-                    case 0x04: /* max */
-                        SETR(rdst, ((int32_t)dst > (int32_t)src) ? dst : src);
-                        break;
-                    case 0x05: /* min */
-                        SETR(rdst, ((int32_t)dst < (int32_t)src) ? dst : src);
-                        break;
-                    case 0x06: { /* emul */
-                        int64_t p = (int64_t)(int32_t)dst * (int64_t)(int32_t)src;
-                        SETR(rdst, (uint32_t)p);
-                        SETR((rdst + 1) & 0xf, (uint32_t)((uint64_t)p >> 32));
-                        break;
-                    }
-                    case 0x07: { /* emulu */
-                        uint64_t p = (uint64_t)dst * (uint64_t)src;
-                        SETR(rdst, (uint32_t)p);
-                        SETR((rdst + 1) & 0xf, (uint32_t)(p >> 32));
-                        break;
-                    }
+                    case 0x04: rx_do_extended_result(env, ex, 4, rdst, src); break;
+                    case 0x05: rx_do_extended_result(env, ex, 5, rdst, src); break;
+                    case 0x06: rx_do_extended_result(env, ex, 6, rdst, src); break;
+                    case 0x07: rx_do_extended_result(env, ex, 7, rdst, src); break;
                     case 0x08:
                         rx_do_div(env, ex, rdst, src, 1);
                         break;
                     case 0x09:
                         rx_do_div(env, ex, rdst, src, 0);
                         break;
-                    case 0x0c: {
-                        uint32_t v = dst & src;
-                        rx_set_sz(env, ex, v, 4);
-                        break;
-                    }
-                    case 0x0d: {
-                        uint32_t v = dst ^ src;
-                        SETR(rdst, v);
-                        rx_set_sz(env, ex, v, 4);
-                        break;
-                    }
+                    case 0x0c: rx_do_extended_result(env, ex, 12, rdst, src); break;
+                    case 0x0d: rx_do_extended_result(env, ex, 13, rdst, src); break;
                     case 0x10: { /* xchg */
                         if(ss == 3) {
                             SETR(rsrc, dst);
@@ -1990,41 +2010,18 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                         rx_set_osz(env, ex, sll, 4);
                         break;
                     }
-                    case 0x13:
-                        SETR(rdst, ((int32_t)GETR(rdst) > (int32_t)GETR(rsrc)) ? GETR(rdst) : GETR(rsrc));
-                        break;
-                    case 0x17:
-                        SETR(rdst, ((int32_t)GETR(rdst) < (int32_t)GETR(rsrc)) ? GETR(rdst) : GETR(rsrc));
-                        break;
-                    case 0x1b: {
-                        int64_t p = (int64_t)(int32_t)GETR(rdst) * (int64_t)(int32_t)GETR(rsrc);
-                        SETR(rdst, (uint32_t)p);
-                        SETR((rdst + 1) & 0xf, (uint32_t)((uint64_t)p >> 32));
-                        break;
-                    }
-                    case 0x1f: {
-                        uint64_t p = (uint64_t)GETR(rdst) * (uint64_t)GETR(rsrc);
-                        SETR(rdst, (uint32_t)p);
-                        SETR((rdst + 1) & 0xf, (uint32_t)(p >> 32));
-                        break;
-                    }
+                    case 0x13: rx_do_extended_result(env, ex, 4, rdst, GETR(rsrc)); break;
+                    case 0x17: rx_do_extended_result(env, ex, 5, rdst, GETR(rsrc)); break;
+                    case 0x1b: rx_do_extended_result(env, ex, 6, rdst, GETR(rsrc)); break;
+                    case 0x1f: rx_do_extended_result(env, ex, 7, rdst, GETR(rsrc)); break;
                     case 0x23:
                         rx_do_div(env, ex, rdst, GETR(rsrc), 1);
                         break;
                     case 0x27:
                         rx_do_div(env, ex, rdst, GETR(rsrc), 0);
                         break;
-                    case 0x33: {
-                        uint32_t v = GETR(rdst) & GETR(rsrc);
-                        rx_set_sz(env, ex, v, 4);
-                        break;
-                    }
-                    case 0x37: {
-                        uint32_t v = GETR(rdst) ^ GETR(rsrc);
-                        SETR(rdst, v);
-                        rx_set_sz(env, ex, v, 4);
-                        break;
-                    }
+                    case 0x33: rx_do_extended_result(env, ex, 12, rdst, GETR(rsrc)); break;
+                    case 0x37: rx_do_extended_result(env, ex, 13, rdst, GETR(rsrc)); break;
                     case 0x3b: {
                         uint32_t v = ~GETR(rsrc);
                         SETR(rdst, v);
@@ -2034,16 +2031,8 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     case 0x47:
                         SETR(rdst, rx_fpu(env, RX_FPU_ITOF, 0, GETR(rsrc)));
                         break;
-                    case 0x4b:
-                        if(rx_condition_true(env, 0)) {
-                            SETR(rdst, GETR(rsrc));
-                        }
-                        break;
-                    case 0x4f:
-                        if(rx_condition_true(env, 1)) {
-                            SETR(rdst, GETR(rsrc));
-                        }
-                        break;
+                    case 0x4b: rx_do_extended_result(env, ex, 14, rdst, GETR(rsrc)); break;
+                    case 0x4f: rx_do_extended_result(env, ex, 15, rdst, GETR(rsrc)); break;
                     case 0x57:
                         SETR(rdst, rx_fpu(env, RX_FPU_UTOF, 0, GETR(rsrc)));
                         break;

@@ -640,48 +640,55 @@ static void gen_division(int reg, TCGv src, bool is_signed)
     tcg_temp_free(dst);
 }
 
+
+#define RX_EXT_VALUE_TYPE TCGv
+#define RX_EXT_CONTEXT_TYPE void *
+#define RX_EXT_FUNCTION rx_gen_extended_result
+#define RX_EXT_TEMP() tcg_temp_new()
+#define RX_EXT_FREE(value) tcg_temp_free(value)
+#define RX_EXT_READ_REG(context, reg, value) gen_read_reg((value), (reg))
+#define RX_EXT_WRITE_REG(context, reg, value) gen_write_reg((reg), (value))
+#define RX_EXT_MAX(result, dst, src) \
+    tcg_gen_movcond_tl(TCG_COND_GT, (result), (dst), (src), (dst), (src))
+#define RX_EXT_MIN(result, dst, src) \
+    tcg_gen_movcond_tl(TCG_COND_LT, (result), (dst), (src), (dst), (src))
+#define RX_EXT_MUL_SIGNED(result, high, dst, src) \
+    tcg_gen_muls2_tl((result), (high), (dst), (src))
+#define RX_EXT_MUL_UNSIGNED(result, high, dst, src) \
+    tcg_gen_mulu2_tl((result), (high), (dst), (src))
+#define RX_EXT_AND(result, dst, src) tcg_gen_and_tl((result), (dst), (src))
+#define RX_EXT_XOR(result, dst, src) tcg_gen_xor_tl((result), (dst), (src))
+#define RX_EXT_UPDATE_SZ(context, ex, result) gen_sz_flags(result)
+#define RX_EXT_CONDITIONAL_MOVE(result, context, ex, condition_code, src, dst) do { \
+    TCGv condition = tcg_temp_new(), zero = tcg_const_tl(0); \
+    gen_condition(condition, (condition_code)); \
+    tcg_gen_movcond_tl(TCG_COND_NE, (result), condition, zero, (src), (dst)); \
+    tcg_temp_free(zero); \
+    tcg_temp_free(condition); \
+} while(0)
+#include "rx-extended-template.inc"
+#undef RX_EXT_CONDITIONAL_MOVE
+#undef RX_EXT_UPDATE_SZ
+#undef RX_EXT_XOR
+#undef RX_EXT_AND
+#undef RX_EXT_MUL_UNSIGNED
+#undef RX_EXT_MUL_SIGNED
+#undef RX_EXT_MIN
+#undef RX_EXT_MAX
+#undef RX_EXT_WRITE_REG
+#undef RX_EXT_READ_REG
+#undef RX_EXT_FREE
+#undef RX_EXT_TEMP
+#undef RX_EXT_FUNCTION
+#undef RX_EXT_CONTEXT_TYPE
+#undef RX_EXT_VALUE_TYPE
+
 static void gen_extended_result(int operation, int reg, TCGv src)
 {
-    TCGv dst = tcg_temp_new(), result = tcg_temp_new();
-
-    gen_read_reg(dst, reg);
-    if(operation == 4 || operation == 5) {
-        tcg_gen_movcond_tl(operation == 4 ? TCG_COND_GT : TCG_COND_LT,
-                           result, dst, src, dst, src);
-        gen_write_reg(reg, result);
-    } else if(operation == 6 || operation == 7) {
-        TCGv high = tcg_temp_new();
-
-        if(operation == 6) {
-            tcg_gen_muls2_tl(result, high, dst, src);
-        } else {
-            tcg_gen_mulu2_tl(result, high, dst, src);
-        }
-        gen_write_reg(reg, result);
-        gen_write_reg((reg + 1) & 15, high);
-        tcg_temp_free(high);
-    } else if(operation == 14 || operation == 15) {
-        TCGv condition = tcg_temp_new(), zero = tcg_const_tl(0);
-
-        gen_condition(condition, operation == 14 ? 0 : 1);
-        tcg_gen_movcond_tl(TCG_COND_NE, result, condition, zero, src, dst);
-        gen_write_reg(reg, result);
-        tcg_temp_free(zero);
-        tcg_temp_free(condition);
-    } else {
-        if(operation == 12 || operation == 16) {
-            tcg_gen_and_tl(result, dst, src);
-        } else {
-            tcg_gen_xor_tl(result, dst, src);
-        }
-        gen_sz_flags(result);
-        if(operation != 12) {
-            gen_write_reg(reg, result);
-        }
-    }
-    tcg_temp_free(result);
-    tcg_temp_free(dst);
+    rx_gen_extended_result(NULL, 0, operation, reg, src);
 }
+
+
 
 static void gen_int_float(int reg, TCGv src, bool is_unsigned, uint32_t pc)
 {
