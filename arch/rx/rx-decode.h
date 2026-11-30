@@ -1,8 +1,5 @@
 /*
- * Shared RX instruction-field decoding and condition definitions.
- *
- * Keep encoding interpretation here so the TCG and interpreter backends do
- * not independently define the same instruction fields.
+ * Shared RX instruction-field decoders used by the TCG and interpreter paths.
  */
 #ifndef RX_DECODE_H
 #define RX_DECODE_H
@@ -10,12 +7,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The low PSW nibble is C:Z:S:O, with C in bit zero. */
+/* PSW condition truth table. The low nibble is C:Z:S:O, with C in bit 0. */
 static const uint16_t rx_condition_masks[16] = {
-    0xcccc, 0x3333, 0xaaaa, 0x5555,
-    0x2222, 0xdddd, 0x0f0f, 0xf0f0,
-    0xf00f, 0x0ff0, 0x3003, 0xcffc,
-    0xff00, 0x00ff, 0xffff, 0x0000
+    0xcccc, 0x3333, 0xaaaa, 0x5555, 0x2222, 0xdddd, 0x0f0f, 0xf0f0,
+    0xf00f, 0x0ff0, 0x3003, 0xcffc, 0xff00, 0x00ff, 0xffff, 0x0000
 };
 
 static inline uint16_t rx_condition_mask(unsigned condition)
@@ -31,10 +26,7 @@ static inline bool rx_condition_true_bits(uint32_t psw, unsigned condition)
 static inline uint32_t rx_sign_extend(uint32_t value, unsigned bytes)
 {
     unsigned bits;
-
-    if(bytes >= 4) {
-        return value;
-    }
+    if(bytes >= 4) return value;
     bits = bytes * 8;
     value &= (1u << bits) - 1u;
     return (value ^ (1u << (bits - 1))) - (1u << (bits - 1));
@@ -42,7 +34,7 @@ static inline uint32_t rx_sign_extend(uint32_t value, unsigned bytes)
 
 static inline unsigned rx_memex_size(unsigned mx)
 {
-    return (mx == 2) ? 4 : ((mx == 0) ? 1 : 2);
+    return mx == 2 ? 4 : mx == 0 ? 1 : 2;
 }
 
 static inline bool rx_memex_signed(unsigned mx)
@@ -56,26 +48,19 @@ static inline unsigned rx_branch_short_displacement(unsigned encoded)
     return displacement[encoded & 7];
 }
 
-
 typedef struct {
-    uint8_t group;
-    uint8_t operation;
-    uint8_t source_mode;
-    uint8_t size;
+    uint8_t group, operation, source_mode, size;
     bool is_signed;
 } RXMemexFields;
 
 static inline RXMemexFields rx_decode_memex_fields(uint8_t opcode)
 {
     unsigned mx = (opcode >> 6) & 3;
-    RXMemexFields fields = {
-        .group = (opcode >> 4) & 3,
-        .operation = (opcode >> 2) & 3,
-        .source_mode = opcode & 3,
-        .size = rx_memex_size(mx),
+    return (RXMemexFields) {
+        .group = (opcode >> 4) & 3, .operation = (opcode >> 2) & 3,
+        .source_mode = opcode & 3, .size = rx_memex_size(mx),
         .is_signed = rx_memex_signed(mx)
     };
-    return fields;
 }
 
 static inline bool rx_memex_extended_opcode_valid(uint8_t opcode)
@@ -83,8 +68,7 @@ static inline bool rx_memex_extended_opcode_valid(uint8_t opcode)
     switch(opcode) {
         case 0x00: case 0x02: case 0x04: case 0x05:
         case 0x06: case 0x07: case 0x08: case 0x09:
-        case 0x0c: case 0x0d: case 0x10: case 0x11:
-        case 0x15:
+        case 0x0c: case 0x0d: case 0x10: case 0x11: case 0x15:
             return true;
         default:
             return false;
@@ -92,89 +76,56 @@ static inline bool rx_memex_extended_opcode_valid(uint8_t opcode)
 }
 
 typedef struct {
-    uint8_t source_reg;
-    uint8_t destination_reg;
-    uint8_t operation;
-    uint8_t source_mode;
+    uint8_t source_reg, destination_reg, operation, source_mode;
 } RXAluGroupFields;
 
-static inline RXAluGroupFields rx_decode_alu_group_fields(uint8_t opcode,
-                                                           uint8_t operands)
+static inline RXAluGroupFields rx_decode_alu_group_fields(uint8_t opcode, uint8_t operands)
 {
-    RXAluGroupFields fields = {
-        .source_reg = operands >> 4,
-        .destination_reg = operands & 15,
-        .operation = (opcode >> 2) & 7,
-        .source_mode = opcode & 3
+    return (RXAluGroupFields) {
+        .source_reg = operands >> 4, .destination_reg = operands & 15,
+        .operation = (opcode >> 2) & 7, .source_mode = opcode & 3
     };
-    return fields;
 }
 
 typedef struct {
-    uint8_t base_reg;
-    uint8_t reg;
-    uint8_t size;
-    uint8_t displacement;
-    bool movu;
-    bool load;
+    uint8_t base_reg, reg, size, displacement;
+    bool movu, load;
 } RXScaledMovFields;
 
-static inline RXScaledMovFields rx_decode_scaled_mov_fields(uint8_t opcode,
-                                                              uint8_t operands)
+static inline RXScaledMovFields rx_decode_scaled_mov_fields(uint8_t opcode, uint8_t operands)
 {
     unsigned size_kind = (opcode >> 4) & 7;
-    RXScaledMovFields fields = {
-        .base_reg = (operands >> 4) & 7,
-        .reg = operands & 7,
+    return (RXScaledMovFields) {
+        .base_reg = (operands >> 4) & 7, .reg = operands & 7,
         .size = size_kind == 3 ? ((opcode & 8) ? 2 : 1) : (1u << size_kind),
-        .displacement = ((opcode & 7) << 2) |
-                        ((operands >> 6) & 2) | ((operands >> 3) & 1),
-        .movu = size_kind == 3,
-        .load = size_kind == 3 || (opcode & 8) != 0
+        .displacement = ((opcode & 7) << 2) | ((operands >> 6) & 2) | ((operands >> 3) & 1),
+        .movu = size_kind == 3, .load = size_kind == 3 || (opcode & 8) != 0
     };
-    return fields;
 }
 
 typedef struct {
-    uint8_t source_reg;
-    uint8_t destination_reg;
-    uint8_t size;
-    uint8_t source_mode;
-    uint8_t destination_mode;
+    uint8_t source_reg, destination_reg, size, source_mode, destination_mode;
     bool valid;
 } RXMovGroupFields;
 
-static inline RXMovGroupFields rx_decode_mov_group_fields(uint8_t opcode,
-                                                           uint8_t operands)
+static inline RXMovGroupFields rx_decode_mov_group_fields(uint8_t opcode, uint8_t operands)
 {
     unsigned size_kind = (opcode >> 4) & 3;
-    RXMovGroupFields fields = {
-        .source_reg = operands >> 4,
-        .destination_reg = operands & 15,
-        .size = 1u << size_kind,
-        .source_mode = opcode & 3,
-        .destination_mode = (opcode >> 2) & 3,
-        .valid = size_kind != 3
+    return (RXMovGroupFields) {
+        .source_reg = operands >> 4, .destination_reg = operands & 15,
+        .size = 1u << size_kind, .source_mode = opcode & 3,
+        .destination_mode = (opcode >> 2) & 3, .valid = size_kind != 3
     };
-    return fields;
 }
 
-
 typedef enum {
-    RX_FC_REGISTER_BIT,
-    RX_FC_XCHG,
-    RX_FC_SC,
-    RX_FC_BFMOV,
-    RX_FC_FPU,
-    RX_FC_ALU_MEMORY,
-    RX_FC_BMC,
-    RX_FC_OTHER
+    RX_FC_REGISTER_BIT, RX_FC_XCHG, RX_FC_SC, RX_FC_BFMOV,
+    RX_FC_FPU, RX_FC_ALU_MEMORY, RX_FC_BMC, RX_FC_OTHER
 } RXFCOpcodeClass;
 
 static inline RXFCOpcodeClass rx_classify_fc_opcode(uint8_t opcode)
 {
     unsigned alu_op = opcode >> 2;
-
     if((opcode & 0xf0) == 0x60) return RX_FC_REGISTER_BIT;
     if((opcode & 0xfc) == 0x40) return RX_FC_XCHG;
     if((opcode & 0xf0) == 0xd0) return RX_FC_SC;
@@ -189,315 +140,189 @@ static inline RXFCOpcodeClass rx_classify_fc_opcode(uint8_t opcode)
 }
 
 typedef enum {
-    RX_FD_DSP,
-    RX_FD_AUTO_MOVE,
-    RX_FD_ROTATE_IMMEDIATE,
-    RX_FD_FPU_IMMEDIATE,
-    RX_FD_SAVE_RESTORE,
-    RX_FD_BMC,
-    RX_FD_IMMEDIATE_GROUP,
-    RX_FD_SHIFT_IMMEDIATE,
-    RX_FD_OTHER
+    RX_FD_DSP, RX_FD_AUTO_MOVE, RX_FD_ROTATE_IMMEDIATE,
+    RX_FD_FPU_IMMEDIATE, RX_FD_SAVE_RESTORE, RX_FD_BMC,
+    RX_FD_IMMEDIATE_GROUP, RX_FD_SHIFT_IMMEDIATE, RX_FD_OTHER
 } RXFDOpcodeClass;
 
 static inline RXFDOpcodeClass rx_classify_fd_opcode(uint8_t opcode)
 {
     if(opcode <= 0x0f || opcode == 0x17 || opcode == 0x18 ||
        opcode == 0x19 || opcode == 0x1e || opcode == 0x1f ||
-       (opcode >= 0x44 && opcode <= 0x4f)) {
-        return RX_FD_DSP;
-    }
+       (opcode >= 0x44 && opcode <= 0x4f)) return RX_FD_DSP;
     if((opcode >= 0x20 && opcode <= 0x2f) || opcode == 0x38 ||
-       opcode == 0x39 || opcode == 0x3c || opcode == 0x3d) {
-        return RX_FD_AUTO_MOVE;
-    }
+       opcode == 0x39 || opcode == 0x3c || opcode == 0x3d) return RX_FD_AUTO_MOVE;
     if(opcode >= 0x6c && opcode <= 0x6f) return RX_FD_ROTATE_IMMEDIATE;
     if(opcode == 0x72) return RX_FD_FPU_IMMEDIATE;
     if(opcode == 0x76) return RX_FD_SAVE_RESTORE;
     if(opcode >= 0xe0) return RX_FD_BMC;
     if((opcode & 0xf0) == 0x70) return RX_FD_IMMEDIATE_GROUP;
     if((opcode & 0xe0) == 0x80 || (opcode & 0xe0) == 0xa0 ||
-       (opcode & 0xe0) == 0xc0) {
-        return RX_FD_SHIFT_IMMEDIATE;
-    }
+       (opcode & 0xe0) == 0xc0) return RX_FD_SHIFT_IMMEDIATE;
     return RX_FD_OTHER;
 }
 
-typedef struct {
-    uint8_t mode;
-    uint8_t size_code;
-    uint8_t index_reg;
-    uint8_t base_reg;
-    uint8_t data_reg;
-} RXIndexedMovFields;
+typedef struct { uint8_t mode, size_code, index_reg, base_reg, data_reg; } RXIndexedMovFields;
 
-static inline RXIndexedMovFields rx_decode_indexed_mov_fields(uint8_t first,
-                                                               uint8_t second)
+static inline RXIndexedMovFields rx_decode_indexed_mov_fields(uint8_t first, uint8_t second)
 {
-    RXIndexedMovFields fields = {
-        .mode = first >> 6,
-        .size_code = (first >> 4) & 3,
-        .index_reg = first & 15,
-        .base_reg = second >> 4,
-        .data_reg = second & 15
+    return (RXIndexedMovFields) {
+        .mode = first >> 6, .size_code = (first >> 4) & 3,
+        .index_reg = first & 15, .base_reg = second >> 4, .data_reg = second & 15
     };
-    return fields;
+}
+
+typedef struct { uint8_t operation, destination_reg, source_a, source_b; } RXThreeRegFields;
+
+static inline RXThreeRegFields rx_decode_three_reg_fields(uint8_t first, uint8_t second)
+{
+    return (RXThreeRegFields) {
+        .operation = first >> 4, .destination_reg = first & 15,
+        .source_a = second >> 4, .source_b = second & 15
+    };
 }
 
 typedef struct {
-    uint8_t operation;
-    uint8_t destination_reg;
-    uint8_t source_a;
-    uint8_t source_b;
-} RXThreeRegFields;
-
-static inline RXThreeRegFields rx_decode_three_reg_fields(uint8_t first,
-                                                           uint8_t second)
-{
-    RXThreeRegFields fields = {
-        .operation = first >> 4,
-        .destination_reg = first & 15,
-        .source_a = second >> 4,
-        .source_b = second & 15
-    };
-    return fields;
-}
-
-
-
-typedef struct {
-    uint8_t destination_mode;
-    uint8_t destination_reg;
-    uint8_t immediate_kind;
-    uint8_t size_code;
-    uint8_t size;
-    bool valid;
-    bool zero_extend;
+    uint8_t destination_mode, destination_reg, immediate_kind, size_code, size;
+    bool valid, zero_extend;
 } RXMovImmediateFields;
 
-static inline RXMovImmediateFields rx_decode_mov_immediate_fields(uint8_t opcode,
-                                                                   uint8_t operands)
+static inline RXMovImmediateFields rx_decode_mov_immediate_fields(uint8_t opcode, uint8_t operands)
 {
-    unsigned immediate_kind = (operands >> 2) & 3;
-    unsigned size_code = operands & 3;
-    RXMovImmediateFields fields = {
-        .destination_mode = opcode & 3,
-        .destination_reg = operands >> 4,
-        .immediate_kind = immediate_kind,
-        .size_code = size_code,
-        .size = 1u << size_code,
+    unsigned immediate_kind = (operands >> 2) & 3, size_code = operands & 3;
+    return (RXMovImmediateFields) {
+        .destination_mode = opcode & 3, .destination_reg = operands >> 4,
+        .immediate_kind = immediate_kind, .size_code = size_code, .size = 1u << size_code,
         .valid = size_code != 3,
         .zero_extend = (immediate_kind == 1 && size_code == 0) ||
                        (immediate_kind == 2 && size_code == 1) ||
                        (immediate_kind == 0 && size_code == 2)
     };
-    return fields;
 }
 
 typedef struct {
-    uint8_t bit_index;
-    uint8_t destination_reg;
-    uint8_t displacement_mode;
-    uint8_t push_size;
-    bool is_test;
-    bool clear;
-    bool push_alias;
+    uint8_t bit_index, destination_reg, displacement_mode, push_size;
+    bool is_test, clear, push_alias;
 } RXMemoryBitFields;
 
-static inline RXMemoryBitFields rx_decode_memory_bit_fields(uint8_t opcode,
-                                                             uint8_t operands)
+static inline RXMemoryBitFields rx_decode_memory_bit_fields(uint8_t opcode, uint8_t operands)
 {
     unsigned operand_low = operands & 15;
     bool push_alias = opcode >= 0xf4 && opcode <= 0xf6 &&
                       operand_low >= 8 && operand_low <= 10;
-    RXMemoryBitFields fields = {
-        .bit_index = operands & 7,
-        .destination_reg = operands >> 4,
+    return (RXMemoryBitFields) {
+        .bit_index = operands & 7, .destination_reg = operands >> 4,
         .displacement_mode = opcode & 3,
         .push_size = push_alias ? 1u << (operand_low - 8) : 0,
-        .is_test = opcode >= 0xf4,
-        .clear = (operands & 8) != 0,
+        .is_test = opcode >= 0xf4, .clear = (operands & 8) != 0,
         .push_alias = push_alias
     };
-    return fields;
 }
 
 typedef struct {
-    uint8_t operation;
-    uint8_t source_mode;
-    uint8_t source_reg;
-    uint8_t destination_reg;
-    uint8_t condition;
-    uint8_t bit_index;
-    uint8_t size_code;
+    uint8_t operation, source_mode, source_reg, destination_reg, condition, bit_index, size_code;
 } RXFCFields;
 
 static inline RXFCFields rx_decode_fc_fields(uint8_t opcode, uint8_t operands)
 {
-    RXFCFields fields = {
-        .operation = opcode >> 2,
-        .source_mode = opcode & 3,
-        .source_reg = operands >> 4,
-        .destination_reg = operands & 15,
-        .condition = operands & 15,
-        .bit_index = (opcode >> 2) & 7,
+    return (RXFCFields) {
+        .operation = opcode >> 2, .source_mode = opcode & 3,
+        .source_reg = operands >> 4, .destination_reg = operands & 15,
+        .condition = operands & 15, .bit_index = (opcode >> 2) & 7,
         .size_code = (opcode >> 2) & 3
     };
-    return fields;
 }
 
-static inline unsigned rx_immediate_size(unsigned immediate_kind)
+static inline unsigned rx_immediate_size(unsigned kind)
 {
-    static const uint8_t size[4] = { 4, 1, 2, 3 };
-    return size[immediate_kind & 3];
+    static const uint8_t sizes[4] = { 4, 1, 2, 3 };
+    return sizes[kind & 3];
 }
 
-
-typedef enum {
-    RX_AUTO_MOVE_INVALID,
-    RX_AUTO_MOVE_NORMAL,
-    RX_AUTO_MOVE_LINK_LOAD,
-    RX_AUTO_MOVE_LINK_STORE
-} RXAutoMoveKind;
+typedef enum { RX_AUTO_MOVE_INVALID, RX_AUTO_MOVE_NORMAL,
+               RX_AUTO_MOVE_LINK_LOAD, RX_AUTO_MOVE_LINK_STORE } RXAutoMoveKind;
 
 typedef struct {
     RXAutoMoveKind kind;
     uint8_t size;
-    bool load;
-    bool predecrement;
-    bool sign_extend;
+    bool load, predecrement, sign_extend;
 } RXAutoMoveFields;
 
 static inline RXAutoMoveFields rx_decode_auto_move_fields(uint8_t opcode)
 {
-    RXAutoMoveFields fields = { .kind = RX_AUTO_MOVE_INVALID };
-
-    if(opcode >= 0x20 && opcode <= 0x22) {
-        fields.kind = RX_AUTO_MOVE_NORMAL;
-        fields.size = 1u << (opcode - 0x20);
-    } else if(opcode >= 0x24 && opcode <= 0x26) {
-        fields.kind = RX_AUTO_MOVE_NORMAL;
-        fields.size = 1u << (opcode - 0x24);
-        fields.predecrement = true;
-    } else if(opcode >= 0x28 && opcode <= 0x2a) {
-        fields.kind = RX_AUTO_MOVE_NORMAL;
-        fields.size = 1u << (opcode - 0x28);
-        fields.load = true;
-        fields.sign_extend = true;
-    } else if(opcode >= 0x2c && opcode <= 0x2e) {
-        fields.kind = RX_AUTO_MOVE_NORMAL;
-        fields.size = 1u << (opcode - 0x2c);
-        fields.load = true;
-        fields.predecrement = true;
-        fields.sign_extend = true;
-    } else if(opcode == 0x38 || opcode == 0x39) {
-        fields.kind = RX_AUTO_MOVE_NORMAL;
-        fields.size = 1u << (opcode - 0x38);
-        fields.load = true;
-    } else if(opcode == 0x3c || opcode == 0x3d) {
-        fields.kind = RX_AUTO_MOVE_NORMAL;
-        fields.size = 1u << (opcode - 0x3c);
-        fields.load = true;
-        fields.predecrement = true;
-    } else if(opcode == 0x2f) {
-        fields.kind = RX_AUTO_MOVE_LINK_LOAD;
-        fields.size = 4;
-        fields.load = true;
-    } else if(opcode == 0x27) {
-        fields.kind = RX_AUTO_MOVE_LINK_STORE;
-        fields.size = 4;
-    }
-
-    return fields;
+    static const RXAutoMoveFields fields[32] = {
+        [0x00] = { RX_AUTO_MOVE_NORMAL, 1, false, false, false },
+        [0x01] = { RX_AUTO_MOVE_NORMAL, 2, false, false, false },
+        [0x02] = { RX_AUTO_MOVE_NORMAL, 4, false, false, false },
+        [0x04] = { RX_AUTO_MOVE_NORMAL, 1, false, true, false },
+        [0x05] = { RX_AUTO_MOVE_NORMAL, 2, false, true, false },
+        [0x06] = { RX_AUTO_MOVE_NORMAL, 4, false, true, false },
+        [0x07] = { RX_AUTO_MOVE_LINK_STORE, 4, false, false, false },
+        [0x08] = { RX_AUTO_MOVE_NORMAL, 1, true, false, true },
+        [0x09] = { RX_AUTO_MOVE_NORMAL, 2, true, false, true },
+        [0x0a] = { RX_AUTO_MOVE_NORMAL, 4, true, false, true },
+        [0x0b] = { RX_AUTO_MOVE_LINK_LOAD, 4, true, false, false },
+        [0x0c] = { RX_AUTO_MOVE_NORMAL, 1, true, true, true },
+        [0x0d] = { RX_AUTO_MOVE_NORMAL, 2, true, true, true },
+        [0x0e] = { RX_AUTO_MOVE_NORMAL, 4, true, true, true },
+        [0x18] = { RX_AUTO_MOVE_NORMAL, 1, true, false, false },
+        [0x19] = { RX_AUTO_MOVE_NORMAL, 2, true, false, false },
+        [0x1c] = { RX_AUTO_MOVE_NORMAL, 1, true, true, false },
+        [0x1d] = { RX_AUTO_MOVE_NORMAL, 2, true, true, false }
+    };
+    return opcode >= 0x20 && opcode <= 0x3f ? fields[opcode - 0x20] :
+                                               (RXAutoMoveFields){ .kind = RX_AUTO_MOVE_INVALID };
 }
 
-typedef struct {
-    uint8_t group;
-    uint8_t reg;
-} RXUnaryFields;
+typedef struct { uint8_t group, reg; } RXUnaryFields;
 
 static inline RXUnaryFields rx_decode_unary_fields(uint8_t operand)
 {
-    RXUnaryFields fields = {
-        .group = operand >> 4,
-        .reg = operand & 15
-    };
-    return fields;
+    return (RXUnaryFields) { .group = operand >> 4, .reg = operand & 15 };
 }
 
+typedef struct { uint8_t count, destination_reg; bool left; } RXRotateImmediateFields;
 
-
-typedef struct {
-    uint8_t count;
-    uint8_t destination_reg;
-    bool left;
-} RXRotateImmediateFields;
-
-static inline RXRotateImmediateFields rx_decode_rotate_immediate_fields(
-    uint8_t opcode, uint8_t operands)
+static inline RXRotateImmediateFields rx_decode_rotate_immediate_fields(uint8_t opcode,
+                                                                          uint8_t operands)
 {
-    RXRotateImmediateFields fields = {
+    return (RXRotateImmediateFields) {
         .count = ((opcode & 1) << 4) | (operands >> 4),
-        .destination_reg = operands & 15,
-        .left = (opcode & 2) != 0
+        .destination_reg = operands & 15, .left = (opcode & 2) != 0
     };
-    return fields;
 }
 
-typedef struct {
-    uint8_t operation;
-    uint8_t destination_reg;
-} RXFpuImmediateFields;
+typedef struct { uint8_t operation, destination_reg; } RXFpuImmediateFields;
 
 static inline RXFpuImmediateFields rx_decode_fpu_immediate_fields(uint8_t operands)
 {
-    RXFpuImmediateFields fields = {
-        .operation = operands >> 4,
-        .destination_reg = operands & 15
-    };
-    return fields;
+    return (RXFpuImmediateFields) { .operation = operands >> 4,
+                                    .destination_reg = operands & 15 };
 }
 
-typedef struct {
-    uint8_t bit_index;
-    uint8_t condition;
-    uint8_t destination_reg;
-} RXBmcFields;
+typedef struct { uint8_t bit_index, condition, destination_reg; } RXBmcFields;
 
 static inline RXBmcFields rx_decode_bmc_fields(uint8_t opcode, uint8_t operands)
 {
-    RXBmcFields fields = {
-        .bit_index = opcode & 0x1f,
-        .condition = operands >> 4,
-        .destination_reg = operands & 15
-    };
-    return fields;
+    return (RXBmcFields) { .bit_index = opcode & 0x1f,
+                           .condition = operands >> 4,
+                           .destination_reg = operands & 15 };
 }
 
-typedef struct {
-    uint8_t kind;
-    uint8_t count;
-    uint8_t source_reg;
-    uint8_t destination_reg;
-} RXShiftImmediateFields;
+typedef struct { uint8_t kind, count, source_reg, destination_reg; } RXShiftImmediateFields;
 
-static inline RXShiftImmediateFields rx_decode_shift_immediate_fields(
-    uint8_t opcode, uint8_t operands)
+static inline RXShiftImmediateFields rx_decode_shift_immediate_fields(uint8_t opcode,
+                                                                       uint8_t operands)
 {
-    RXShiftImmediateFields fields = {
+    return (RXShiftImmediateFields) {
         .kind = (opcode - 0x80) >> 5,
         .count = ((opcode >> 4) & 1) * 16 + (opcode & 15),
-        .source_reg = operands >> 4,
-        .destination_reg = operands & 15
+        .source_reg = operands >> 4, .destination_reg = operands & 15
     };
-    return fields;
 }
 
 typedef enum {
-    RX_BRANCH_DISP_LONG,
-    RX_BRANCH_DISP_SHORT,
-    RX_BRANCH_DISP_BYTE,
-    RX_BRANCH_DISP_WORD
+    RX_BRANCH_DISP_LONG, RX_BRANCH_DISP_SHORT, RX_BRANCH_DISP_BYTE, RX_BRANCH_DISP_WORD
 } RXBranchDisplacementKind;
 
 static inline RXBranchDisplacementKind rx_branch_displacement_kind(uint8_t opcode)
