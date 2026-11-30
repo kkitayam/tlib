@@ -228,4 +228,27 @@ static inline RXThreeRegFields rx_decode_three_reg_fields(uint8_t first,
     return fields;
 }
 
+
+static inline bool rx_is_branch_opcode(uint8_t opcode)
+{
+    return opcode == 0x04 || opcode == 0x05 ||
+           (opcode >= 0x08 && opcode <= 0x2f) ||
+           (opcode >= 0x38 && opcode <= 0x3b);
+}
+
+static inline bool rx_branch_is_subroutine(uint8_t opcode)
+{
+    return opcode == 0x05 || opcode == 0x39;
+}
+
+static inline unsigned rx_branch_condition(uint8_t opcode)
+{
+    if(opcode >= 0x10 && opcode <= 0x17) return 0;
+    if(opcode >= 0x18 && opcode <= 0x1f) return 1;
+    if(opcode >= 0x20 && opcode <= 0x2f) return opcode & 15;
+    if(opcode == 0x3a) return 0;
+    if(opcode == 0x3b) return 1;
+    return 14;
+}
+
 #endif /* RX_DECODE_H */

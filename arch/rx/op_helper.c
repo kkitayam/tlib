@@ -1163,6 +1163,30 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         goto done;
     }
 
+    if(rx_is_branch_opcode(b0)) {
+        int32_t displacement;
+        int condition = rx_branch_condition(b0);
+
+        if(b0 == 0x04 || b0 == 0x05) {
+            displacement = (int32_t)rx_read_imm(&r, 3);
+        } else if(b0 >= 0x08 && b0 <= 0x1f) {
+            displacement = rx_branch_short_displacement(b0);
+        } else if(b0 >= 0x20 && b0 <= 0x2f) {
+            displacement = (int8_t)rx_next8(&r);
+        } else {
+            displacement = (int16_t)rx_next16(&r);
+        }
+
+        if(rx_branch_is_subroutine(b0)) {
+            rx_push(env, ex, pc + r.off);
+            SET_JUMP(pc + (uint32_t)displacement);
+        } else if(rx_condition_true(env, condition)) {
+            SET_JUMP(pc + (uint32_t)displacement);
+        }
+        result = (int)r.off;
+        goto done;
+    }
+
     switch(b0) {
         case 0x00: { /* BRK */
             if(!ex) {
@@ -1178,70 +1202,6 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
         case 0x03: /* NOP */
             break;
-
-        case 0x04: /* BRA.A */
-            SET_JUMP(pc + (uint32_t)rx_read_imm(&r, 3));
-            break;
-
-        case 0x05: { /* BSR.A */
-            uint32_t target = pc + (uint32_t)rx_read_imm(&r, 3);
-            rx_push(env, ex, pc + r.off);
-            SET_JUMP(target);
-            break;
-        }
-
-        case 0x08: case 0x09: case 0x0a: case 0x0b:
-        case 0x0c: case 0x0d: case 0x0e: case 0x0f: /* BRA.S */
-            SET_JUMP(pc + rx_branch_short_displacement(b0));
-            break;
-
-        case 0x10: case 0x11: case 0x12: case 0x13:
-        case 0x14: case 0x15: case 0x16: case 0x17: /* BEQ.S */
-        case 0x18: case 0x19: case 0x1a: case 0x1b:
-        case 0x1c: case 0x1d: case 0x1e: case 0x1f: /* BNE.S */
-            if(rx_condition_true(env, (b0 >> 3) & 1)) {
-                SET_JUMP(pc + rx_branch_short_displacement(b0));
-            }
-            break;
-
-        case 0x20: case 0x21: case 0x22: case 0x23:
-        case 0x24: case 0x25: case 0x26: case 0x27:
-        case 0x28: case 0x29: case 0x2a: case 0x2b:
-        case 0x2c: case 0x2d: case 0x2e: case 0x2f: { /* B<cond>.B */
-            int cond = b0 & 0xf;
-            int8_t disp = (int8_t)rx_next8(&r);
-            if(rx_condition_true(env, cond)) {
-                SET_JUMP(pc + (uint32_t)disp);
-            }
-            break;
-        }
-
-        case 0x38: /* BRA.W */
-            SET_JUMP(pc + (uint32_t)(int16_t)rx_next16(&r));
-            break;
-
-        case 0x39: { /* BSR.W */
-            int16_t disp = (int16_t)rx_next16(&r);
-            rx_push(env, ex, pc + r.off);
-            SET_JUMP(pc + (uint32_t)disp);
-            break;
-        }
-
-        case 0x3a: { /* BEQ.W */
-            int16_t disp = (int16_t)rx_next16(&r);
-            if(rx_condition_true(env, 0)) {
-                SET_JUMP(pc + (uint32_t)disp);
-            }
-            break;
-        }
-
-        case 0x3b: { /* BNE.W */
-            int16_t disp = (int16_t)rx_next16(&r);
-            if(rx_condition_true(env, 1)) {
-                SET_JUMP(pc + (uint32_t)disp);
-            }
-            break;
-        }
 
         case 0x3c: case 0x3d: case 0x3e: { /* MOV #imm8, dsp5[Rn] */
             int size = 1 << (b0 - 0x3c);

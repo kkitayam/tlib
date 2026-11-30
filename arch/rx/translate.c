@@ -842,23 +842,16 @@ static bool gen_mov_group(RXDecode *d, uint8_t b0)
 static void gen_branch(RXDecode *d, uint8_t opcode)
 {
     int32_t displacement;
-    int cond = 14;
+    int cond = rx_branch_condition(opcode);
 
     if(opcode == 0x04) {
         displacement = (int32_t)rx_imm(d, 3);
     } else if(opcode >= 0x08 && opcode <= 0x1f) {
         displacement = rx_branch_short_displacement(opcode);
-        if(opcode >= 0x10) {
-            cond = (opcode >> 3) & 1;
-        }
     } else if(opcode >= 0x20 && opcode <= 0x2f) {
         displacement = (int8_t)rx_next8(d);
-        cond = opcode & 15;
     } else {
         displacement = (int16_t)rx_next16(d);
-        if(opcode != 0x38) {
-            cond = opcode - 0x3a;
-        }
     }
 
     if(cond == 14) {
@@ -2169,31 +2162,23 @@ static int gen_rx_insn(DisasContextBase *base)
         return gen_mov_group(&d, b0) ? (int)d.length : 0;
     }
 
+    if(rx_is_branch_opcode(b0)) {
+        if(rx_branch_is_subroutine(b0)) {
+            int32_t displacement = b0 == 0x05 ?
+                                   (int32_t)rx_imm(&d, 3) :
+                                   (int16_t)rx_next16(&d);
+            gen_bsr(&d, displacement);
+        } else {
+            gen_branch(&d, b0);
+        }
+        return d.length;
+    }
+
     switch(b0) {
         case 0x02:
             gen_rts(&d);
             return d.length;
         case 0x03:
-            return d.length;
-        case 0x04:
-        case 0x08: case 0x09: case 0x0a: case 0x0b:
-        case 0x0c: case 0x0d: case 0x0e: case 0x0f:
-        case 0x10: case 0x11: case 0x12: case 0x13:
-        case 0x14: case 0x15: case 0x16: case 0x17:
-        case 0x18: case 0x19: case 0x1a: case 0x1b:
-        case 0x1c: case 0x1d: case 0x1e: case 0x1f:
-        case 0x20: case 0x21: case 0x22: case 0x23:
-        case 0x24: case 0x25: case 0x26: case 0x27:
-        case 0x28: case 0x29: case 0x2a: case 0x2b:
-        case 0x2c: case 0x2d: case 0x2e: case 0x2f:
-        case 0x38: case 0x3a: case 0x3b:
-            gen_branch(&d, b0);
-            return d.length;
-        case 0x05:
-            gen_bsr(&d, (int32_t)rx_imm(&d, 3));
-            return d.length;
-        case 0x39:
-            gen_bsr(&d, (int16_t)rx_next16(&d));
             return d.length;
         case 0x3c: case 0x3d: case 0x3e: {
             uint8_t b1 = rx_next8(&d);
