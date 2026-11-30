@@ -184,7 +184,7 @@ static void rx_write_mem(CPUState *env, int ex, uint32_t addr, int size, uint32_
 
 static uint32_t rx_apply_size(uint32_t value, int size, int is_signed)
 {
-    if(is_signed && size < 4) {
+    if(is_signed && (size == 1 || size == 2)) {
         return rx_sign_extend(value, size);
     }
     if(size == 1) {
