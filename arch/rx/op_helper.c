@@ -1136,6 +1136,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 {
     RXReader r = { env, pc, 0, ex != 0 };
     uint8_t b0 = rx_next8(&r);
+    RXPrimaryOpcodeClass primary = rx_classify_primary_opcode(b0);
     uint32_t jump = 0;
     int has_jump = 0;
     int result = 0;
@@ -1155,7 +1156,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
     } while(0)
 
     /* 0x40-0x5F: register/memory (unsigned byte) ALU group. */
-    if(b0 >= 0x40 && b0 <= 0x5f) {
+    if(primary == RX_PRIMARY_ALU_GROUP) {
         RXAluGroupFields fields = rx_decode_alu_group_fields(b0, rx_next8(&r));
         int rsrc = fields.source_reg;
         int rdst = fields.destination_reg;
@@ -1179,7 +1180,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
     }
 
     /* 0x80-0xBF: MOV/MOVU with a 5-bit scaled displacement. */
-    if(b0 >= 0x80 && b0 <= 0xbf) {
+    if(primary == RX_PRIMARY_SCALED_MOV) {
         RXScaledMovFields fields = rx_decode_scaled_mov_fields(b0, rx_next8(&r));
         uint32_t addr = GETR(fields.base_reg) +
                         (uint32_t)(fields.displacement * fields.size);
@@ -1198,7 +1199,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
     }
 
     /* 0xC0-0xEF: MOV group. */
-    if(b0 >= 0xc0 && b0 <= 0xef) {
+    if(primary == RX_PRIMARY_MOV_GROUP) {
         uint8_t b1 = rx_next8(&r);
         RXMovGroupFields fields = rx_decode_mov_group_fields(b0, b1);
 
@@ -1221,7 +1222,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
         goto done;
     }
 
-    if(rx_is_branch_opcode(b0)) {
+    if(primary == RX_PRIMARY_BRANCH) {
         int32_t displacement;
         int condition = rx_branch_condition(b0);
 

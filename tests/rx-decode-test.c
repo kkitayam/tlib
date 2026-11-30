@@ -300,6 +300,25 @@ static int test_memex_fields(void)
 }
 
 
+
+static int test_primary_opcode_classification(void)
+{
+    for(unsigned opcode = 0; opcode < 256; opcode++) {
+        RXPrimaryOpcodeClass expected = RX_PRIMARY_OTHER;
+        if(opcode >= 0x40 && opcode <= 0x5f) {
+            expected = RX_PRIMARY_ALU_GROUP;
+        } else if(opcode >= 0x80 && opcode <= 0xbf) {
+            expected = RX_PRIMARY_SCALED_MOV;
+        } else if(opcode >= 0xc0 && opcode <= 0xef) {
+            expected = RX_PRIMARY_MOV_GROUP;
+        } else if(rx_is_branch_opcode((uint8_t)opcode)) {
+            expected = RX_PRIMARY_BRANCH;
+        }
+        CHECK(rx_classify_primary_opcode((uint8_t)opcode) == expected);
+    }
+    return 0;
+}
+
 static int test_7f_opcode_classification(void)
 {
     for(unsigned opcode = 0; opcode < 256; opcode++) {
@@ -350,7 +369,8 @@ int main(void)
     if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
        test_fc_fields() || test_auto_move_fields() ||
        test_shift_immediate_fields() || test_extended_fd_fields() ||
-       test_7f_opcode_classification() || test_bit_operation_fields() ||
+       test_primary_opcode_classification() || test_7f_opcode_classification() ||
+       test_bit_operation_fields() ||
        test_scaled_displacements() || test_size_extension_kind() ||
        test_memex_fields() || test_branches()) {
         return 1;

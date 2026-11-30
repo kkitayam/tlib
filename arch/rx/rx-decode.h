@@ -393,6 +393,23 @@ static inline bool rx_is_branch_opcode(uint8_t opcode)
            (opcode >= 0x38 && opcode <= 0x3b);
 }
 
+typedef enum {
+    RX_PRIMARY_OTHER,
+    RX_PRIMARY_ALU_GROUP,
+    RX_PRIMARY_SCALED_MOV,
+    RX_PRIMARY_MOV_GROUP,
+    RX_PRIMARY_BRANCH
+} RXPrimaryOpcodeClass;
+
+static inline RXPrimaryOpcodeClass rx_classify_primary_opcode(uint8_t opcode)
+{
+    if(opcode >= 0x40 && opcode <= 0x5f) return RX_PRIMARY_ALU_GROUP;
+    if(opcode >= 0x80 && opcode <= 0xbf) return RX_PRIMARY_SCALED_MOV;
+    if(opcode >= 0xc0 && opcode <= 0xef) return RX_PRIMARY_MOV_GROUP;
+    if(rx_is_branch_opcode(opcode)) return RX_PRIMARY_BRANCH;
+    return RX_PRIMARY_OTHER;
+}
+
 static inline bool rx_branch_is_subroutine(uint8_t opcode)
 {
     return opcode == 0x05 || opcode == 0x39;

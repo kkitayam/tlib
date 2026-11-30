@@ -2147,25 +2147,26 @@ static int gen_rx_insn(DisasContextBase *base)
 {
     RXDecode d = { base, base->pc, 0, false };
     uint8_t b0 = rx_next8(&d);
+    RXPrimaryOpcodeClass primary = rx_classify_primary_opcode(b0);
 
     /* 0x40-0x5F: register/memory (unsigned byte) ALU group. */
-    if(b0 >= 0x40 && b0 <= 0x5f) {
+    if(primary == RX_PRIMARY_ALU_GROUP) {
         gen_alu_group(&d, b0);
         return d.length;
     }
 
     /* 0x80-0xBF: MOV/MOVU with a 5-bit scaled displacement. */
-    if(b0 >= 0x80 && b0 <= 0xbf) {
+    if(primary == RX_PRIMARY_SCALED_MOV) {
         gen_mov_scaled(&d, b0);
         return d.length;
     }
 
     /* 0xC0-0xEF: MOV group. */
-    if(b0 >= 0xc0 && b0 <= 0xef) {
+    if(primary == RX_PRIMARY_MOV_GROUP) {
         return gen_mov_group(&d, b0) ? (int)d.length : 0;
     }
 
-    if(rx_is_branch_opcode(b0)) {
+    if(primary == RX_PRIMARY_BRANCH) {
         if(rx_branch_is_subroutine(b0)) {
             int32_t displacement = b0 == 0x05 ?
                                    (int32_t)rx_imm(&d, 3) :
