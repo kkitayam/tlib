@@ -1668,7 +1668,6 @@ static bool gen_extended_0xfc(RXDecode *d)
             tcg_temp_free(address);
             tcg_temp_free(value);
             return true;
-        }
     }
 
     /* BMCnd/BNOT with immediate bit index. */
