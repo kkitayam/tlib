@@ -338,7 +338,7 @@ static uint32_t rx_do_sub(CPUState *env, int ex, uint32_t dst, uint32_t src, int
 #define RX_EXT_TEMP() 0u
 #define RX_EXT_FREE(value) ((void)(value))
 #define RX_EXT_READ_REG(context, reg, value) ((value) = rx_get_r((context), (reg)))
-#define RX_EXT_WRITE_REG(context, reg, value) rx_set_r((context), (reg), (value))
+#define RX_EXT_WRITE_REG(context, reg, value) do { if(ex) rx_set_r((context), (reg), (value)); } while(0)
 #define RX_EXT_MAX(result, dst, src) \
     ((result) = (int32_t)(dst) > (int32_t)(src) ? (dst) : (src))
 #define RX_EXT_MIN(result, dst, src) \
