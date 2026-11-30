@@ -254,8 +254,8 @@ static void gen_unary(int op, int src_reg, int dst_reg)
     TCGv src = tcg_temp_new(), result = tcg_temp_new(), zero = tcg_const_tl(0);
     gen_read_reg(src, src_reg);
     if(op == 1) {
-        tcg_gen_neg_tl(result, src);
-        gen_arithmetic_flags(zero, src, result, true);
+        tcg_temp_free(result);
+        result = gen_alu_values(NULL, 0, 1, zero, src);
     } else if(op == 2) {
         TCGv overflow = tcg_temp_new();
         tcg_gen_neg_tl(result, src);

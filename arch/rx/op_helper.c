@@ -1549,7 +1549,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     break;
                 }
                 case 0x1:
-                    SETR(lo, rx_do_sub(env, ex, 0, GETR(lo), 0));
+                    SETR(lo, rx_do_alu_values(env, ex, 1, 0, GETR(lo)));
                     break;
                 case 0x2: { /* abs */
                     int64_t sll = (int32_t)GETR(lo);
@@ -1996,7 +1996,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                         SETR(rdst, rx_do_sub(env, ex, GETR(rdst), GETR(rsrc), !(env->psw & PSW_CARRY)));
                         break;
                     case 0x07:
-                        SETR(rdst, rx_do_sub(env, ex, 0, GETR(rsrc), 0));
+                        SETR(rdst, rx_do_alu_values(env, ex, 1, 0, GETR(rsrc)));
                         break;
                     case 0x0b:
                         SETR(rdst, rx_do_add(env, ex, GETR(rdst), GETR(rsrc), (env->psw & PSW_CARRY) != 0));
