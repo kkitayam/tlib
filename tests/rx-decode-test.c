@@ -216,6 +216,24 @@ static int test_extended_fd_fields(void)
 }
 
 
+
+static int test_size_extension_kind(void)
+{
+    for(unsigned size = 0; size <= 8; size++) {
+        RXSizeExtension signed_kind = rx_size_extension_kind(size, true);
+        RXSizeExtension unsigned_kind = rx_size_extension_kind(size, false);
+        RXSizeExtension expected_signed = size == 1 ? RX_SIZE_EXTEND_SIGN8 :
+                                          size == 2 ? RX_SIZE_EXTEND_SIGN16 :
+                                          RX_SIZE_EXTEND_NONE;
+        RXSizeExtension expected_unsigned = size == 1 ? RX_SIZE_EXTEND_ZERO8 :
+                                            size == 2 ? RX_SIZE_EXTEND_ZERO16 :
+                                            RX_SIZE_EXTEND_NONE;
+        CHECK(signed_kind == expected_signed);
+        CHECK(unsigned_kind == expected_unsigned);
+    }
+    return 0;
+}
+
 static int test_memex_fields(void)
 {
     for(unsigned opcode = 0; opcode < 256; opcode++) {
@@ -272,7 +290,7 @@ int main(void)
     if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
        test_fc_fields() || test_auto_move_fields() ||
        test_shift_immediate_fields() || test_extended_fd_fields() ||
-       test_memex_fields() || test_branches()) {
+       test_size_extension_kind() || test_memex_fields() || test_branches()) {
         return 1;
     }
     puts("RX shared decoder tests passed");

@@ -511,18 +511,21 @@ static void gen_address_reg(TCGv address, int reg, uint32_t displacement)
 
 static void gen_apply_size(TCGv value, int size, bool is_signed)
 {
-    if(size == 1) {
-        if(is_signed) {
+    switch(rx_size_extension_kind(size, is_signed)) {
+        case RX_SIZE_EXTEND_SIGN8:
             tcg_gen_ext8s_tl(value, value);
-        } else {
+            break;
+        case RX_SIZE_EXTEND_ZERO8:
             tcg_gen_ext8u_tl(value, value);
-        }
-    } else if(size == 2) {
-        if(is_signed) {
+            break;
+        case RX_SIZE_EXTEND_SIGN16:
             tcg_gen_ext16s_tl(value, value);
-        } else {
+            break;
+        case RX_SIZE_EXTEND_ZERO16:
             tcg_gen_ext16u_tl(value, value);
-        }
+            break;
+        default:
+            break;
     }
 }
 

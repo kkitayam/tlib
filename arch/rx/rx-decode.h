@@ -32,6 +32,22 @@ static inline uint32_t rx_sign_extend(uint32_t value, unsigned bytes)
     return (value ^ (1u << (bits - 1))) - (1u << (bits - 1));
 }
 
+
+typedef enum {
+    RX_SIZE_EXTEND_NONE,
+    RX_SIZE_EXTEND_SIGN8,
+    RX_SIZE_EXTEND_ZERO8,
+    RX_SIZE_EXTEND_SIGN16,
+    RX_SIZE_EXTEND_ZERO16
+} RXSizeExtension;
+
+static inline RXSizeExtension rx_size_extension_kind(unsigned size, bool is_signed)
+{
+    if(size == 1) return is_signed ? RX_SIZE_EXTEND_SIGN8 : RX_SIZE_EXTEND_ZERO8;
+    if(size == 2) return is_signed ? RX_SIZE_EXTEND_SIGN16 : RX_SIZE_EXTEND_ZERO16;
+    return RX_SIZE_EXTEND_NONE;
+}
+
 static inline unsigned rx_memex_size(unsigned mx)
 {
     return mx == 2 ? 4 : mx == 0 ? 1 : 2;

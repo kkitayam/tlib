@@ -184,16 +184,13 @@ static void rx_write_mem(CPUState *env, int ex, uint32_t addr, int size, uint32_
 
 static uint32_t rx_apply_size(uint32_t value, int size, int is_signed)
 {
-    if(is_signed && (size == 1 || size == 2)) {
-        return rx_sign_extend(value, size);
+    switch(rx_size_extension_kind(size, is_signed)) {
+        case RX_SIZE_EXTEND_SIGN8: return rx_sign_extend(value, 1);
+        case RX_SIZE_EXTEND_ZERO8: return value & 0xffu;
+        case RX_SIZE_EXTEND_SIGN16: return rx_sign_extend(value, 2);
+        case RX_SIZE_EXTEND_ZERO16: return value & 0xffffu;
+        default: return value;
     }
-    if(size == 1) {
-        return value & 0xffu;
-    }
-    if(size == 2) {
-        return value & 0xffffu;
-    }
-    return value;
 }
 
 /* ------------------------------------------------------------------------- */
