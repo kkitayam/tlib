@@ -775,10 +775,12 @@ static void rx_do_scmpu(CPUState *env, int ex)
     rx_set_string_compare_flags(env, ex, uma, umb);
 }
 
-static void rx_do_smov(CPUState *env, int ex, bool backward, bool stop_at_zero)
+static void rx_do_string_transfer(CPUState *env, int ex, unsigned size,
+                                  bool copy, bool backward, bool stop_at_zero)
 {
     uint32_t r1, r2, count;
     uint32_t step = backward ? UINT32_MAX : 1;
+    uint32_t destination_step = copy ? step : size;
 
     if(!ex) {
         return;
@@ -788,38 +790,21 @@ static void rx_do_smov(CPUState *env, int ex, bool backward, bool stop_at_zero)
     count = rx_get_r(env, 3);
 
     while(count != 0) {
-        uint8_t value = rx_ldub(env, r2);
-        rx_stb(env, r1, value);
-        r1 += step;
-        r2 += step;
+        uint32_t value = copy ? rx_read_mem(env, ex, r2, 1, 0) : r2;
+        rx_write_mem(env, ex, r1, copy ? 1 : size, value);
+        r1 += destination_step;
+        if(copy) {
+            r2 += step;
+        }
         count--;
         if(stop_at_zero && value == 0) {
             break;
         }
     }
     rx_set_r(env, 1, r1);
-    rx_set_r(env, 2, r2);
-    rx_set_r(env, 3, count);
-}
-
-static void rx_do_sstr(CPUState *env, int ex, int sz)
-{
-    uint32_t r1, r2, count;
-    int size = 1 << sz;
-
-    if(!ex) {
-        return;
+    if(copy) {
+        rx_set_r(env, 2, r2);
     }
-    r1 = rx_get_r(env, 1);
-    r2 = rx_get_r(env, 2);
-    count = rx_get_r(env, 3);
-
-    while(count != 0) {
-        rx_write_mem(env, ex, r1, size, r2);
-        r1 += (uint32_t)size;
-        count--;
-    }
-    rx_set_r(env, 1, r1);
     rx_set_r(env, 3, count);
 }
 
@@ -1630,9 +1615,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
 
             switch(b1) {
                 case 0x83: rx_do_scmpu(env, ex); break;
-                case 0x87: rx_do_smov(env, ex, false, true); break;
-                case 0x8b: rx_do_smov(env, ex, true, false); break;
-                case 0x8f: rx_do_smov(env, ex, false, false); break;
+                case 0x87: rx_do_string_transfer(env, ex, 1, true, false, true); break;
+                case 0x8b: rx_do_string_transfer(env, ex, 1, true, true, false); break;
+                case 0x8f: rx_do_string_transfer(env, ex, 1, true, false, false); break;
                 case 0x93: rx_do_satr(env, ex); break;
                 case 0x94: /* RTFI */
                     if(ex) {
@@ -1688,7 +1673,7 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     } else if((b1 & 0xfc) == 0x84) {
                         rx_do_suntil(env, ex, b1 & 3, 1);
                     } else if((b1 & 0xfc) == 0x88) {
-                        rx_do_sstr(env, ex, b1 & 3);
+                        rx_do_string_transfer(env, ex, 1u << (b1 & 3), false, false, false);
                     } else if((b1 & 0xfc) == 0x8c) {
                         rx_do_rmpa(env, ex, b1 & 3);
                     } else {
