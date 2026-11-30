@@ -1234,6 +1234,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     src = rx_read_mem(env, ex, maddr, msize, msigned);
                 }
 
+                if(!rx_memex_extended_opcode_valid(op2)) {
+                    result = -1;
+                    goto done;
+                }
+
                 switch(op2) {
                     case 0x00:
                         SETR(rdst, rx_do_sub(env, ex, dst, src, !(env->psw & PSW_CARRY)));
