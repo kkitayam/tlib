@@ -142,6 +142,22 @@ typedef struct CPUState {
     pthread_mutex_t interrupt_lock;
 } CPUState;
 
+/* Offsets for control registers handled as ordinary CPUState fields.
+ * PSW, PC, USP and ISP have dedicated access paths in the translator. */
+static inline int rx_control_register_offset(int cr)
+{
+    switch(cr & 0xf) {
+        case 3: return offsetof(CPUState, fpsw);
+        case 4: return offsetof(CPUState, cpen);
+        case 8: return offsetof(CPUState, bpsw);
+        case 9: return offsetof(CPUState, bpc);
+        case 11: return offsetof(CPUState, fintv);
+        case 12: return offsetof(CPUState, intb);
+        case 13: return offsetof(CPUState, extb);
+        default: return -1;
+    }
+}
+
 _Static_assert(offsetof(CPUState, interrupt_lock) > offsetof(CPUState, current_tb),
                "RX interrupt mutex must not be included in serialized CPU state");
 

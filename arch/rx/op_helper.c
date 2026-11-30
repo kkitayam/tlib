@@ -621,15 +621,17 @@ static int rx_get_control_register(CPUState *env, int cr, uint32_t *value)
         case 0x0: *value = env->psw; return 1;
         case 0x1: *value = env->pc; return 1;
         case 0x2: *value = env->usp; return 1;
-        case 0x3: *value = env->fpsw; return 1;
-        case 0x4: *value = env->cpen; return 1;
-        case 0x8: *value = env->bpsw; return 1;
-        case 0x9: *value = env->bpc; return 1;
         case 0xa: *value = env->isp; return 1;
-        case 0xb: *value = env->fintv; return 1;
-        case 0xc: *value = env->intb; return 1;
-        case 0xd: *value = env->extb; return 1;
-        default: *value = 0; return 0;
+        default: {
+            int offset = rx_control_register_offset(cr);
+
+            if(offset < 0) {
+                *value = 0;
+                return 0;
+            }
+            *value = *(uint32_t *)((uint8_t *)env + offset);
+            return 1;
+        }
     }
 }
 
@@ -654,13 +656,17 @@ static int rx_set_control_register(CPUState *env, int cr, uint32_t value)
         case 0x2: env->usp = value; return 1;
         case 0x3: helper_rx_write_fpsw(env, value); return 1;
         case 0x4: env->cpen = value; return 1;
-        case 0x8: if(!user) env->bpsw = value; return 1;
-        case 0x9: if(!user) env->bpc = value; return 1;
-        case 0xa: if(!user) env->isp = value; return 1;
-        case 0xb: if(!user) env->fintv = value; return 1;
-        case 0xc: if(!user) env->intb = value; return 1;
-        case 0xd: if(!user) env->extb = value; return 1;
-        default: return 0;
+        default: {
+            int offset = rx_control_register_offset(cr);
+
+            if(offset < 0) {
+                return 0;
+            }
+            if(!user) {
+                *(uint32_t *)((uint8_t *)env + offset) = value;
+            }
+            return 1;
+        }
     }
 }
 

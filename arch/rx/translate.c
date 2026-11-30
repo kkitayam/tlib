@@ -694,23 +694,10 @@ static void gen_int_float(int reg, TCGv src, bool is_unsigned, uint32_t pc)
     tcg_temp_free(result);
 }
 
-static int control_offset(int cr)
-{
-    switch(cr) {
-        case 3: return offsetof(CPUState, fpsw);
-        case 4: return offsetof(CPUState, cpen);
-        case 8: return offsetof(CPUState, bpsw);
-        case 9: return offsetof(CPUState, bpc);
-        case 11: return offsetof(CPUState, fintv);
-        case 12: return offsetof(CPUState, intb);
-        case 13: return offsetof(CPUState, extb);
-        default: return -1;
-    }
-}
-
 static bool control_valid(int cr)
 {
-    return cr == 0 || cr == 1 || cr == 2 || cr == 10 || control_offset(cr) >= 0;
+    return cr == 0 || cr == 1 || cr == 2 || cr == 10 ||
+           rx_control_register_offset(cr) >= 0;
 }
 
 static void gen_read_control(TCGv value, int cr, uint32_t pc)
@@ -720,7 +707,7 @@ static void gen_read_control(TCGv value, int cr, uint32_t pc)
         case 1: tcg_gen_movi_tl(value, pc); break;
         case 2: tcg_gen_mov_tl(value, cpu_usp); break;
         case 10: tcg_gen_mov_tl(value, cpu_isp); break;
-        default: tcg_gen_ld_tl(value, cpu_env, control_offset(cr)); break;
+        default: tcg_gen_ld_tl(value, cpu_env, rx_control_register_offset(cr)); break;
     }
 }
 
@@ -752,7 +739,7 @@ static void gen_write_control(DisasContextBase *base, int cr, TCGv value)
         case 8: case 9: case 11: case 12: case 13:
             /* In user mode, writes to these control registers are ignored. */
             if(base->mem_idx != MMU_USER_IDX) {
-                tcg_gen_st_tl(value, cpu_env, control_offset(cr));
+                tcg_gen_st_tl(value, cpu_env, rx_control_register_offset(cr));
             }
             break;
         case 10:
@@ -760,7 +747,7 @@ static void gen_write_control(DisasContextBase *base, int cr, TCGv value)
                 tcg_gen_mov_tl(cpu_isp, value);
             }
             break;
-        default: tcg_gen_st_tl(value, cpu_env, control_offset(cr)); break;
+        default: tcg_gen_st_tl(value, cpu_env, rx_control_register_offset(cr)); break;
     }
 }
 
