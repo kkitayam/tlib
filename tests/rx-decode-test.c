@@ -218,6 +218,22 @@ static int test_extended_fd_fields(void)
 
 
 
+
+static int test_bit_operation_fields(void)
+{
+    CHECK(RX_BIT_SET == 0);
+    CHECK(RX_BIT_CLEAR == 1);
+    CHECK(RX_BIT_TEST == 2);
+    CHECK(RX_BIT_TOGGLE == 3);
+    CHECK(RX_BIT_CONDITIONAL == 4);
+    for(unsigned bit = 0; bit < 32; bit++) {
+        uint32_t mask = 1u << bit;
+        CHECK((mask & (1u << bit)) != 0);
+        CHECK((mask & ~(1u << bit)) == 0);
+    }
+    return 0;
+}
+
 static int test_scaled_displacements(void)
 {
     static const uint32_t encodings[] = {
@@ -314,7 +330,8 @@ int main(void)
     if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
        test_fc_fields() || test_auto_move_fields() ||
        test_shift_immediate_fields() || test_extended_fd_fields() ||
-       test_scaled_displacements() || test_size_extension_kind() ||
+       test_bit_operation_fields() || test_scaled_displacements() ||
+       test_size_extension_kind() ||
        test_memex_fields() || test_branches()) {
         return 1;
     }

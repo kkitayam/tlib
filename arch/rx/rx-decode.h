@@ -34,6 +34,14 @@ static inline uint32_t rx_sign_extend(uint32_t value, unsigned bytes)
 
 
 typedef enum {
+    RX_BIT_SET,
+    RX_BIT_CLEAR,
+    RX_BIT_TEST,
+    RX_BIT_TOGGLE,
+    RX_BIT_CONDITIONAL
+} RXBitOperation;
+
+typedef enum {
     RX_SIZE_EXTEND_NONE,
     RX_SIZE_EXTEND_SIGN8,
     RX_SIZE_EXTEND_ZERO8,

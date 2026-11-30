@@ -315,21 +315,14 @@ static void gen_bit_test(TCGv value)
 static void gen_bit_imm(int op, int bit, int reg)
 {
     TCGv value = tcg_temp_new();
+    TCGv mask = tcg_const_tl(1u << bit);
+
     gen_read_reg(value, reg);
-    if(op == 0) {
-        TCGv mask = tcg_const_tl(1u << bit);
-        tcg_gen_or_tl(value, value, mask);
-        tcg_temp_free(mask);
+    gen_bit_operation(NULL, 0, (RXBitOperation)op, value, mask, 0);
+    if(op != RX_BIT_TEST) {
         gen_write_reg(reg, value);
-    } else if(op == 1) {
-        TCGv mask = tcg_const_tl(1u << bit);
-        tcg_gen_andc_tl(value, value, mask);
-        tcg_temp_free(mask);
-        gen_write_reg(reg, value);
-    } else {
-        tcg_gen_extract_i32(value, value, bit, 1);
-        gen_bit_test(value);
     }
+    tcg_temp_free(mask);
     tcg_temp_free(value);
 }
 
@@ -366,17 +359,56 @@ static void gen_condition(TCGv result, int cond)
     tcg_temp_free(mask);
 }
 
+
+#define RX_BIT_VALUE_TYPE TCGv
+#define RX_BIT_MASK_TYPE TCGv
+#define RX_BIT_CONTEXT_TYPE void *
+#define RX_BIT_FUNCTION gen_bit_operation
+#define RX_BIT_SET_VALUE(value, mask) tcg_gen_or_tl((value), (value), (mask))
+#define RX_BIT_CLEAR_VALUE(value, mask) do { \
+    TCGv inverse_mask = tcg_temp_new(); \
+    tcg_gen_not_tl(inverse_mask, (mask)); \
+    tcg_gen_and_tl((value), (value), inverse_mask); \
+    tcg_temp_free(inverse_mask); \
+} while(0)
+#define RX_BIT_TOGGLE_VALUE(value, mask) tcg_gen_xor_tl((value), (value), (mask))
+#define RX_BIT_TEST_VALUE(context, ex, value, mask) do { \
+    TCGv bit_value = tcg_temp_new(); \
+    tcg_gen_and_tl(bit_value, (value), (mask)); \
+    gen_bit_test(bit_value); \
+    tcg_temp_free(bit_value); \
+} while(0)
+#define RX_BIT_CONDITIONAL_VALUE(context, value, mask, condition_code) do { \
+    TCGv bit_condition = tcg_temp_new(); \
+    TCGv selected_mask = tcg_temp_new(); \
+    TCGv inverse_mask = tcg_temp_new(); \
+    gen_condition(bit_condition, (condition_code)); \
+    tcg_gen_neg_tl(selected_mask, bit_condition); \
+    tcg_gen_and_tl(selected_mask, selected_mask, (mask)); \
+    tcg_gen_not_tl(inverse_mask, (mask)); \
+    tcg_gen_and_tl((value), (value), inverse_mask); \
+    tcg_gen_or_tl((value), (value), selected_mask); \
+    tcg_temp_free(inverse_mask); \
+    tcg_temp_free(selected_mask); \
+    tcg_temp_free(bit_condition); \
+} while(0)
+#include "rx-bit-template.inc"
+#undef RX_BIT_CONDITIONAL_VALUE
+#undef RX_BIT_TEST_VALUE
+#undef RX_BIT_TOGGLE_VALUE
+#undef RX_BIT_CLEAR_VALUE
+#undef RX_BIT_SET_VALUE
+#undef RX_BIT_FUNCTION
+#undef RX_BIT_CONTEXT_TYPE
+#undef RX_BIT_MASK_TYPE
+#undef RX_BIT_VALUE_TYPE
+
 static void gen_bit_cond_value(TCGv value, int bit, int cond)
 {
-    uint32_t mask = 1u << bit;
-    if(cond == 15) {
-        tcg_gen_xori_tl(value, value, mask);
-    } else {
-        TCGv condition = tcg_temp_new();
-        gen_condition(condition, cond);
-        tcg_gen_deposit_i32(value, value, condition, bit, 1);
-        tcg_temp_free(condition);
-    }
+    TCGv mask = tcg_const_tl(1u << bit);
+
+    gen_bit_operation(NULL, 0, RX_BIT_CONDITIONAL, value, mask, cond);
+    tcg_temp_free(mask);
 }
 
 /*
@@ -1381,16 +1413,12 @@ static bool gen_memory_bit(RXDecode *d, uint8_t b0)
         gen_address_reg(address, fields.destination_reg, displacement);
     }
     gen_load_mem(value, address, 1, false, d->base->mem_idx);
+    gen_bit_operation(NULL, 0,
+                      fields.is_test ? RX_BIT_TEST :
+                          (fields.clear ? RX_BIT_CLEAR : RX_BIT_SET),
+                      value, mask, 0);
     if(!fields.is_test) {
-        if(fields.clear) {
-            tcg_gen_andc_tl(value, value, mask);
-        } else {
-            tcg_gen_or_tl(value, value, mask);
-        }
         gen_store_mem(d->base, value, address, 1);
-    } else {
-        tcg_gen_and_tl(value, value, mask);
-        gen_bit_test(value);
     }
     tcg_temp_free(address);
     tcg_temp_free(value);
@@ -1465,18 +1493,8 @@ static bool gen_extended_0xfc(RXDecode *d)
             gen_address_reg(address, bdst, displacement);
             gen_load_mem(value, address, size, false, d->base->mem_idx);
         }
-        if(bit_op == 2) {
-            tcg_gen_and_tl(value, value, mask);
-            gen_bit_test(value);
-        } else {
-            if(bit_op == 0) {
-                tcg_gen_or_tl(value, value, mask);
-            } else if(bit_op == 1) {
-                tcg_gen_not_tl(mask, mask);
-                tcg_gen_and_tl(value, value, mask);
-            } else {
-                tcg_gen_xor_tl(value, value, mask);
-            }
+        gen_bit_operation(NULL, 0, (RXBitOperation)bit_op, value, mask, 0);
+        if(bit_op != RX_BIT_TEST) {
             if(sd == 3) {
                 gen_write_reg(bdst, value);
             } else {

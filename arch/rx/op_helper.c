@@ -375,6 +375,36 @@ static uint32_t rx_do_sub(CPUState *env, int ex, uint32_t dst, uint32_t src, int
 #undef RX_EXT_CONTEXT_TYPE
 #undef RX_EXT_VALUE_TYPE
 
+
+#define RX_BIT_VALUE_TYPE uint32_t
+#define RX_BIT_MASK_TYPE uint32_t
+#define RX_BIT_CONTEXT_TYPE CPUState *
+#define RX_BIT_FUNCTION rx_do_bit_operation
+#define RX_BIT_SET_VALUE(value, mask) ((value) |= (mask))
+#define RX_BIT_CLEAR_VALUE(value, mask) ((value) &= ~(mask))
+#define RX_BIT_TOGGLE_VALUE(value, mask) ((value) ^= (mask))
+#define RX_BIT_TEST_VALUE(context, ex, value, mask) do { \
+    uint32_t bit_value = (value) & (mask); \
+    rx_set_zc((context), (ex), bit_value == 0, bit_value != 0); \
+} while(0)
+#define RX_BIT_CONDITIONAL_VALUE(context, value, mask, condition) do { \
+    if(rx_condition_true((context), (condition))) { \
+        (value) |= (mask); \
+    } else { \
+        (value) &= ~(mask); \
+    } \
+} while(0)
+#include "rx-bit-template.inc"
+#undef RX_BIT_CONDITIONAL_VALUE
+#undef RX_BIT_TEST_VALUE
+#undef RX_BIT_TOGGLE_VALUE
+#undef RX_BIT_CLEAR_VALUE
+#undef RX_BIT_SET_VALUE
+#undef RX_BIT_FUNCTION
+#undef RX_BIT_CONTEXT_TYPE
+#undef RX_BIT_MASK_TYPE
+#undef RX_BIT_VALUE_TYPE
+
 static void rx_do_div(CPUState *env, int ex, int rd, uint32_t src, int is_signed)
 {
     uint32_t dst = rx_get_r(env, rd);
@@ -1519,18 +1549,11 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
             int rd = b1 & 0xf;
             uint32_t val = GETR(rd);
 
-            switch(b0 & 0xfe) {
-                case 0x78:
-                    SETR(rd, val | (1u << bit));
-                    break;
-                case 0x7a:
-                    SETR(rd, val & ~(1u << bit));
-                    break;
-                default: {
-                    uint32_t umb = val & (1u << bit);
-                    rx_set_zc(env, ex, umb == 0, umb != 0);
-                    break;
-                }
+            RXBitOperation operation = (b0 & 0xfe) == 0x78 ? RX_BIT_SET :
+                                        (b0 & 0xfe) == 0x7a ? RX_BIT_CLEAR : RX_BIT_TEST;
+            val = rx_do_bit_operation(env, ex, operation, val, 1u << bit, 0);
+            if(operation != RX_BIT_TEST) {
+                SETR(rd, val);
             }
             break;
         }
@@ -1752,13 +1775,12 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                 uint32_t address = rx_disp_address(&r, fields.displacement_mode,
                                                    fields.destination_reg, 1);
                 uint32_t val = rx_read_mem(env, ex, address, 1, 0);
-                if(!fields.is_test) {
-                    uint32_t mask = 1u << fields.bit_index;
-                    uint32_t v = fields.clear ? (val & ~mask) : (val | mask);
-                    rx_write_mem(env, ex, address, 1, v);
-                } else {
-                    uint32_t bit = val & (1u << fields.bit_index);
-                    rx_set_zc(env, ex, bit == 0, bit != 0);
+                RXBitOperation operation = fields.is_test ? RX_BIT_TEST :
+                                            (fields.clear ? RX_BIT_CLEAR : RX_BIT_SET);
+                val = rx_do_bit_operation(env, ex, operation, val,
+                                          1u << fields.bit_index, 0);
+                if(operation != RX_BIT_TEST) {
+                    rx_write_mem(env, ex, address, 1, val);
                 }
             }
             break;
@@ -1824,17 +1846,9 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     val = rx_read_mem(env, ex, address, size, 0);
                 }
 
-                if(bit_op == 2) {
-                    uint32_t umb = val & (1u << bit);
-                    rx_set_zc(env, ex, umb == 0, umb != 0);
-                } else {
-                    if(bit_op == 0) {
-                        val |= 1u << bit;
-                    } else if(bit_op == 1) {
-                        val &= ~(1u << bit);
-                    } else {
-                        val ^= 1u << bit;
-                    }
+                val = rx_do_bit_operation(env, ex, (RXBitOperation)bit_op,
+                                           val, 1u << bit, 0);
+                if(bit_op != RX_BIT_TEST) {
                     if(sd == 3) {
                         SETR(bdst, val);
                     } else {
@@ -1972,13 +1986,8 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
                     bmc_value = rx_read_mem(env, ex, bmc_address, 1, 0);
                 }
 
-                if(bmc_cond == 15) {
-                    bmc_value ^= 1u << bmc_bit;
-                } else if(rx_condition_true(env, bmc_cond)) {
-                    bmc_value |= 1u << bmc_bit;
-                } else {
-                    bmc_value &= ~(1u << bmc_bit);
-                }
+                bmc_value = rx_do_bit_operation(env, ex, RX_BIT_CONDITIONAL,
+                                                  bmc_value, 1u << bmc_bit, bmc_cond);
 
                 if(bmc_sd == 3) {
                     SETR(bmc_dst, bmc_value);
