@@ -17,25 +17,14 @@ void rx_set_active_sp(CPUState *env, uint32_t value)
     }
 }
 
-uint64_t rx_get_acc0(CPUState *env)
-{
-    return (uint64_t)env->acc0;
-}
-
-uint64_t rx_get_acc1(CPUState *env)
-{
-    return (uint64_t)env->acc1;
-}
-
-void rx_set_acc0(CPUState *env, uint64_t value)
-{
-    env->acc0 = (__int128)(int64_t)value;
-}
-
-void rx_set_acc1(CPUState *env, uint64_t value)
-{
-    env->acc1 = (__int128)(int64_t)value;
-}
+#define RX_DEFINE_ACCUMULATOR(n) \
+    uint64_t rx_get_acc##n(CPUState *env) \
+    { return (uint64_t)env->acc##n; } \
+    void rx_set_acc##n(CPUState *env, uint64_t value) \
+    { env->acc##n = (__int128)(int64_t)value; }
+RX_DEFINE_ACCUMULATOR(0)
+RX_DEFINE_ACCUMULATOR(1)
+#undef RX_DEFINE_ACCUMULATOR
 
 static uint32_t rx_acc_high(__int128 value)
 {
@@ -53,25 +42,14 @@ static __int128 rx_acc_with_high(__int128 current, uint32_t high)
     return raw;
 }
 
-uint32_t rx_get_acc0_high(CPUState *env)
-{
-    return rx_acc_high(env->acc0);
-}
-
-uint32_t rx_get_acc1_high(CPUState *env)
-{
-    return rx_acc_high(env->acc1);
-}
-
-void rx_set_acc0_high(CPUState *env, uint32_t value)
-{
-    env->acc0 = rx_acc_with_high(env->acc0, value);
-}
-
-void rx_set_acc1_high(CPUState *env, uint32_t value)
-{
-    env->acc1 = rx_acc_with_high(env->acc1, value);
-}
+#define RX_DEFINE_ACC_HIGH(n) \
+    uint32_t rx_get_acc##n##_high(CPUState *env) \
+    { return rx_acc_high(env->acc##n); } \
+    void rx_set_acc##n##_high(CPUState *env, uint32_t value) \
+    { env->acc##n = rx_acc_with_high(env->acc##n, value); }
+RX_DEFINE_ACC_HIGH(0)
+RX_DEFINE_ACC_HIGH(1)
+#undef RX_DEFINE_ACC_HIGH
 
 uint32_t rx_get_extb(CPUState *env)
 {
