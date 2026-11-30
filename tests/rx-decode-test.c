@@ -172,6 +172,22 @@ static int test_auto_move_fields(void)
     return 0;
 }
 
+static int test_shift_immediate_fields(void)
+{
+    for(unsigned opcode = 0x80; opcode <= 0xdf; opcode++) {
+        for(unsigned operands = 0; operands < 256; operands++) {
+            RXShiftImmediateFields fields =
+                rx_decode_shift_immediate_fields((uint8_t)opcode, (uint8_t)operands);
+            CHECK(fields.kind == ((opcode - 0x80) >> 5));
+            CHECK(fields.count == (((opcode >> 4) & 1) * 16 + (opcode & 15)));
+            CHECK(fields.source_reg == (operands >> 4));
+            CHECK(fields.destination_reg == (operands & 15));
+            CHECK(rx_classify_fd_opcode((uint8_t)opcode) == RX_FD_SHIFT_IMMEDIATE);
+        }
+    }
+    return 0;
+}
+
 static int test_branches(void)
 {
     for(unsigned opcode = 0; opcode < 256; opcode++) {
@@ -201,7 +217,8 @@ static int test_branches(void)
 int main(void)
 {
     if(test_conditions() || test_immediates() || test_memory_bit_fields() ||
-       test_fc_fields() || test_auto_move_fields() || test_branches()) {
+       test_fc_fields() || test_auto_move_fields() ||
+       test_shift_immediate_fields() || test_branches()) {
         return 1;
     }
     puts("RX shared decoder tests passed");
