@@ -121,7 +121,8 @@ static int test_fc_fields(void)
     CHECK(rx_classify_fc_opcode(0xd0) == RX_FC_SC);
     CHECK(rx_classify_fc_opcode(0x5a) == RX_FC_BFMOV);
     CHECK(rx_classify_fc_opcode(0x80) == RX_FC_FPU);
-    CHECK(rx_classify_fc_opcode(0x30) == RX_FC_OTHER);
+    CHECK(rx_classify_fc_opcode(0x30) == RX_FC_ALU_MEMORY);
+    CHECK(rx_classify_fc_opcode(0x3f) == RX_FC_OTHER);
     return 0;
 }
 
