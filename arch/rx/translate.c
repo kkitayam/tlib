@@ -312,6 +312,9 @@ static void gen_bit_test(TCGv value)
     tcg_temp_free(zero);
 }
 
+static TCGv gen_bit_operation(void *context, int ex, RXBitOperation operation,
+                                  TCGv value, TCGv mask, unsigned condition);
+
 static void gen_bit_imm(int op, int bit, int reg)
 {
     TCGv value = tcg_temp_new();
