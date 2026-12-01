@@ -1,8 +1,8 @@
 /*
  * Renesas RX instruction interpreter.
  *
- * The translator uses this decoder for instructions not yet translated to
- * TCG, and in a side-effect-free mode to determine their length.
+ * The interpreter and translator share this decoder. The translator uses the
+ * side-effect-free mode to fetch one instruction before generating TCG.
  */
 
 #include <stdint.h>
@@ -1112,10 +1112,7 @@ static void rx_raise_privileged(CPUState *env)
     cpu_loop_exit(env);
 }
 
-/*
- * Execute (ex != 0) or just measure (ex == 0) one instruction located at pc.
- * Returns the instruction length, or -1 when the encoding is not supported.
- */
+/* Execute (ex != 0), or fetch and decode without state changes (ex == 0). */
 static int rx_execute(CPUState *env, uint32_t pc, int ex, RXInsn *insn, uint32_t *fault_address)
 {
     RXReader r = {

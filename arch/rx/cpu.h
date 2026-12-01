@@ -228,6 +228,7 @@ void tlib_arch_dispose(void);
 int cpu_handle_mmu_fault(CPUState *env, target_ulong address, int access_type, int mmu_idx, int no_page_fault,
                          target_phys_addr_t *paddr);
 
+/* Returns zero when fetching the instruction fails. */
 int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address);
 
 uint32_t rx_get_active_sp(CPUState *env);

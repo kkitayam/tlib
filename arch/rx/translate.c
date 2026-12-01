@@ -402,8 +402,7 @@ static void gen_bit_cond_value(TCGv value, int bit, int cond)
 }
 
 /*
- * Instruction decode cursor.  The layout mirrors the interpreter's RXReader
- * so that the two decoders can be compared case by case.
+ * Translation cursor over an instruction fetched by the shared RX decoder.
  */
 typedef struct RXDecode {
     DisasContext *dc;
