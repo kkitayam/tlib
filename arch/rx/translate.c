@@ -21,20 +21,19 @@ void translate_init(void)
     }
 }
 
-static TCGv gen_reg(int reg)
+static TCGv gen_reg(DisasContext *dc, int reg)
 {
-    DisasContext *dc = (DisasContext *)tcg->disas_context;
     return reg == 0 ? dc->stack_pointer : cpu_regs[reg];
 }
 
-static void gen_read_reg(TCGv value, int reg)
+static void gen_read_reg(DisasContext *dc, TCGv value, int reg)
 {
-    tcg_gen_mov_tl(value, gen_reg(reg));
+    tcg_gen_mov_tl(value, gen_reg(dc, reg));
 }
 
-static void gen_write_reg(int reg, TCGv value)
+static void gen_write_reg(DisasContext *dc, int reg, TCGv value)
 {
-    tcg_gen_mov_tl(gen_reg(reg), value);
+    tcg_gen_mov_tl(gen_reg(dc, reg), value);
 }
 
 static void gen_sz_flags(TCGv result)
@@ -108,25 +107,25 @@ static void gen_alu_values(int op, TCGv dst, TCGv src, TCGv result)
     }
 }
 
-static void gen_alu(int op, int reg, TCGv src)
+static void gen_alu(DisasContext *dc, int op, int reg, TCGv src)
 {
     TCGv dst = tcg_temp_new();
     TCGv result = tcg_temp_new();
-    gen_read_reg(dst, reg);
+    gen_read_reg(dc, dst, reg);
     gen_alu_values(op, dst, src, result);
     if(op != 1) {
-        gen_write_reg(reg, result);
+        gen_write_reg(dc, reg, result);
     }
     tcg_temp_free(result);
     tcg_temp_free(dst);
 }
 
-static void gen_shift_imm(int kind, int count, int src_reg, int dst_reg)
+static void gen_shift_imm(DisasContext *dc, int kind, int count, int src_reg, int dst_reg)
 {
     TCGv src = tcg_temp_new();
     TCGv result = tcg_temp_new();
     TCGv flags = tcg_temp_new();
-    gen_read_reg(src, src_reg);
+    gen_read_reg(dc, src, src_reg);
 
     if(count == 0) {
         tcg_gen_movi_tl(flags, 0);
@@ -151,19 +150,19 @@ static void gen_shift_imm(int kind, int count, int src_reg, int dst_reg)
     tcg_gen_andi_tl(cpu_psw, cpu_psw, ~(PSW_CARRY | (kind == 0 ? 0 : PSW_OVERFLOW)));
     tcg_gen_or_tl(cpu_psw, cpu_psw, flags);
     gen_sz_flags(result);
-    gen_write_reg(dst_reg, result);
+    gen_write_reg(dc, dst_reg, result);
     tcg_temp_free(flags);
     tcg_temp_free(result);
     tcg_temp_free(src);
 }
 
-static void gen_shift_reg(int kind, int count_reg, int dst_reg)
+static void gen_shift_reg(DisasContext *dc, int kind, int count_reg, int dst_reg)
 {
     TCGv src = tcg_temp_new(), count = tcg_temp_new();
     TCGv result = tcg_temp_new(), flags = tcg_temp_new();
     TCGv shift = tcg_temp_new(), zero = tcg_const_tl(0);
-    gen_read_reg(count, count_reg);
-    gen_read_reg(src, dst_reg);
+    gen_read_reg(dc, count, count_reg);
+    gen_read_reg(dc, src, dst_reg);
     tcg_gen_andi_tl(count, count, 31);
     if(kind == 2) {
         tcg_gen_neg_tl(shift, count);
@@ -188,7 +187,7 @@ static void gen_shift_reg(int kind, int count_reg, int dst_reg)
     tcg_gen_andi_tl(cpu_psw, cpu_psw, ~(PSW_CARRY | (kind == 0 ? 0 : PSW_OVERFLOW)));
     tcg_gen_or_tl(cpu_psw, cpu_psw, flags);
     gen_sz_flags(result);
-    gen_write_reg(dst_reg, result);
+    gen_write_reg(dc, dst_reg, result);
     tcg_temp_free(zero);
     tcg_temp_free(shift);
     tcg_temp_free(flags);
@@ -197,10 +196,10 @@ static void gen_shift_reg(int kind, int count_reg, int dst_reg)
     tcg_temp_free(src);
 }
 
-static void gen_rotate(int reg, TCGv count, bool left)
+static void gen_rotate(DisasContext *dc, int reg, TCGv count, bool left)
 {
     TCGv src = tcg_temp_new(), result = tcg_temp_new(), carry = tcg_temp_new();
-    gen_read_reg(src, reg);
+    gen_read_reg(dc, src, reg);
     if(left) {
         tcg_gen_rotl_tl(result, src, count);
         tcg_gen_andi_tl(carry, result, 1);
@@ -211,16 +210,16 @@ static void gen_rotate(int reg, TCGv count, bool left)
     tcg_gen_andi_tl(cpu_psw, cpu_psw, ~PSW_CARRY);
     tcg_gen_or_tl(cpu_psw, cpu_psw, carry);
     gen_sz_flags(result);
-    gen_write_reg(reg, result);
+    gen_write_reg(dc, reg, result);
     tcg_temp_free(carry);
     tcg_temp_free(result);
     tcg_temp_free(src);
 }
 
-static void gen_rotate_carry(int reg, bool left)
+static void gen_rotate_carry(DisasContext *dc, int reg, bool left)
 {
     TCGv value = tcg_temp_new(), carry = tcg_temp_new(), old_carry = tcg_temp_new();
-    gen_read_reg(value, reg);
+    gen_read_reg(dc, value, reg);
     tcg_gen_extract_i32(old_carry, cpu_psw, 0, 1);
     if(left) {
         tcg_gen_extract_i32(carry, value, 31, 1);
@@ -234,16 +233,16 @@ static void gen_rotate_carry(int reg, bool left)
     tcg_gen_andi_tl(cpu_psw, cpu_psw, ~PSW_CARRY);
     tcg_gen_or_tl(cpu_psw, cpu_psw, carry);
     gen_sz_flags(value);
-    gen_write_reg(reg, value);
+    gen_write_reg(dc, reg, value);
     tcg_temp_free(old_carry);
     tcg_temp_free(carry);
     tcg_temp_free(value);
 }
 
-static void gen_unary(int op, int src_reg, int dst_reg)
+static void gen_unary(DisasContext *dc, int op, int src_reg, int dst_reg)
 {
     TCGv src = tcg_temp_new(), result = tcg_temp_new(), zero = tcg_const_tl(0);
-    gen_read_reg(src, src_reg);
+    gen_read_reg(dc, src, src_reg);
     if(op == 1) {
         tcg_gen_neg_tl(result, src);
         gen_arithmetic_flags(zero, src, result, true);
@@ -269,7 +268,7 @@ static void gen_unary(int op, int src_reg, int dst_reg)
         tcg_temp_free(overflow);
         tcg_temp_free(sign);
     }
-    gen_write_reg(dst_reg, result);
+    gen_write_reg(dc, dst_reg, result);
     tcg_temp_free(zero);
     tcg_temp_free(result);
     tcg_temp_free(src);
@@ -303,20 +302,20 @@ static void gen_bit_test(TCGv value)
     tcg_temp_free(zero);
 }
 
-static void gen_bit_imm(int op, int bit, int reg)
+static void gen_bit_imm(DisasContext *dc, int op, int bit, int reg)
 {
     TCGv value = tcg_temp_new();
-    gen_read_reg(value, reg);
+    gen_read_reg(dc, value, reg);
     if(op == 0) {
         TCGv mask = tcg_const_tl(1u << bit);
         tcg_gen_or_tl(value, value, mask);
         tcg_temp_free(mask);
-        gen_write_reg(reg, value);
+        gen_write_reg(dc, reg, value);
     } else if(op == 1) {
         TCGv mask = tcg_const_tl(1u << bit);
         tcg_gen_andc_tl(value, value, mask);
         tcg_temp_free(mask);
-        gen_write_reg(reg, value);
+        gen_write_reg(dc, reg, value);
     } else {
         tcg_gen_extract_i32(value, value, bit, 1);
         gen_bit_test(value);
@@ -324,15 +323,15 @@ static void gen_bit_imm(int op, int bit, int reg)
     tcg_temp_free(value);
 }
 
-static void gen_reg_logic(int op, int src_reg, int dst_reg)
+static void gen_reg_logic(DisasContext *dc, int op, int src_reg, int dst_reg)
 {
     TCGv src = tcg_temp_new();
     TCGv result = tcg_temp_new();
-    gen_read_reg(src, src_reg);
+    gen_read_reg(dc, src, src_reg);
     if(op == 0x3b) {
         tcg_gen_not_tl(result, src);
     } else {
-        gen_read_reg(result, dst_reg);
+        gen_read_reg(dc, result, dst_reg);
         if(op == 0x33) {
             tcg_gen_and_tl(result, result, src);
         } else {
@@ -341,7 +340,7 @@ static void gen_reg_logic(int op, int src_reg, int dst_reg)
     }
     gen_sz_flags(result);
     if(op != 0x33) {
-        gen_write_reg(dst_reg, result);
+        gen_write_reg(dc, dst_reg, result);
     }
     tcg_temp_free(result);
     tcg_temp_free(src);
@@ -407,6 +406,7 @@ static void gen_bit_cond_value(TCGv value, int bit, int cond)
  * so that the two decoders can be compared case by case.
  */
 typedef struct RXDecode {
+    DisasContext *dc;
     DisasContextBase *base;
     uint32_t pc;
     uint32_t length;
@@ -495,18 +495,17 @@ static void rx_sync_pc(RXDecode *d)
     }
 }
 
-static void gen_load_mem(TCGv value, TCGv address, int size, bool is_signed, int mem_idx)
+static void gen_load_mem(DisasContext *dc, TCGv value, TCGv address, int size, bool is_signed)
 {
-    DisasContext *dc = (DisasContext *)tcg->disas_context;
     TCGMemOp op = size == 1 ? (is_signed ? MO_SB : MO_UB) :
                   size == 2 ? (is_signed ? MO_LESW : MO_LEUW) : MO_LEUL;
     dc->has_load = true;
-    tcg_gen_qemu_ld_tl(value, address, mem_idx, op | MO_UNALN);
+    tcg_gen_qemu_ld_tl(value, address, dc->base.mem_idx, op | MO_UNALN);
 }
 
-static void gen_store_mem(DisasContextBase *base, TCGv value, TCGv address, int size)
+static void gen_store_mem(DisasContext *dc, TCGv value, TCGv address, int size)
 {
-    DisasContext *dc = (DisasContext *)base;
+    DisasContextBase *base = &dc->base;
     TCGMemOp op = size == 1 ? MO_UB : size == 2 ? MO_LEUW : MO_LEUL;
 
     if(!dc->has_store) {
@@ -527,9 +526,9 @@ static void gen_store_mem(DisasContextBase *base, TCGv value, TCGv address, int 
     tcg_temp_free_i32(flags);
 }
 
-static void gen_address_reg(TCGv address, int reg, uint32_t displacement)
+static void gen_address_reg(DisasContext *dc, TCGv address, int reg, uint32_t displacement)
 {
-    gen_read_reg(address, reg);
+    gen_read_reg(dc, address, reg);
     if(displacement) {
         tcg_gen_addi_tl(address, address, displacement);
     }
@@ -558,15 +557,15 @@ static void gen_load_disp(RXDecode *d, TCGv value, int type, int reg,
                           int size, bool is_signed)
 {
     if(type == 3) {
-        gen_read_reg(value, reg);
+        gen_read_reg(d->dc, value, reg);
         gen_apply_size(value, size, is_signed);
     } else {
         TCGv address = tcg_temp_new();
         uint32_t displacement = rx_disp(d, type, size);
 
         rx_sync_pc(d);
-        gen_address_reg(address, reg, displacement);
-        gen_load_mem(value, address, size, is_signed, d->base->mem_idx);
+        gen_address_reg(d->dc, address, reg, displacement);
+        gen_load_mem(d->dc, value, address, size, is_signed);
         tcg_temp_free(address);
     }
 }
@@ -580,25 +579,25 @@ static void gen_store_disp(RXDecode *d, int type, int reg, int size,
 
         tcg_gen_mov_tl(result, value);
         gen_apply_size(result, size, is_signed);
-        gen_write_reg(reg, result);
+        gen_write_reg(d->dc, reg, result);
         tcg_temp_free(result);
     } else {
         TCGv address = tcg_temp_new();
         uint32_t displacement = rx_disp(d, type, size);
 
         rx_sync_pc(d);
-        gen_address_reg(address, reg, displacement);
-        gen_store_mem(d->base, value, address, size);
+        gen_address_reg(d->dc, address, reg, displacement);
+        gen_store_mem(d->dc, value, address, size);
         tcg_temp_free(address);
     }
 }
 
-static void gen_carry_alu(int reg, TCGv src, bool subtract)
+static void gen_carry_alu(DisasContext *dc, int reg, TCGv src, bool subtract)
 {
     TCGv dst = tcg_temp_new(), result = tcg_temp_new(), carry = tcg_temp_new();
     TCGv flag = tcg_temp_new(), extra = tcg_temp_new();
 
-    gen_read_reg(dst, reg);
+    gen_read_reg(dc, dst, reg);
     tcg_gen_andi_tl(carry, cpu_psw, PSW_CARRY);
     if(subtract) {
         tcg_gen_xori_tl(carry, carry, 1);
@@ -619,7 +618,7 @@ static void gen_carry_alu(int reg, TCGv src, bool subtract)
     gen_arithmetic_flags(dst, src, result, subtract);
     tcg_gen_andi_tl(cpu_psw, cpu_psw, ~PSW_CARRY);
     tcg_gen_or_tl(cpu_psw, cpu_psw, flag);
-    gen_write_reg(reg, result);
+    gen_write_reg(dc, reg, result);
     tcg_temp_free(extra);
     tcg_temp_free(flag);
     tcg_temp_free(carry);
@@ -627,12 +626,12 @@ static void gen_carry_alu(int reg, TCGv src, bool subtract)
     tcg_temp_free(dst);
 }
 
-static void gen_division(int reg, TCGv src, bool is_signed)
+static void gen_division(DisasContext *dc, int reg, TCGv src, bool is_signed)
 {
     TCGv dst = tcg_temp_new(), divisor = tcg_temp_new(), invalid = tcg_temp_new();
     TCGv result = tcg_temp_new(), zero = tcg_const_tl(0), one = tcg_const_tl(1);
 
-    gen_read_reg(dst, reg);
+    gen_read_reg(dc, dst, reg);
     tcg_gen_setcondi_tl(TCG_COND_EQ, invalid, src, 0);
     if(is_signed) {
         TCGv overflow = tcg_temp_new(), min = tcg_temp_new();
@@ -654,7 +653,7 @@ static void gen_division(int reg, TCGv src, bool is_signed)
     tcg_gen_andi_tl(cpu_psw, cpu_psw, ~PSW_OVERFLOW);
     tcg_gen_shli_tl(invalid, invalid, 3);
     tcg_gen_or_tl(cpu_psw, cpu_psw, invalid);
-    gen_write_reg(reg, result);
+    gen_write_reg(dc, reg, result);
     tcg_temp_free(one);
     tcg_temp_free(zero);
     tcg_temp_free(result);
@@ -663,15 +662,15 @@ static void gen_division(int reg, TCGv src, bool is_signed)
     tcg_temp_free(dst);
 }
 
-static void gen_extended_result(int operation, int reg, TCGv src)
+static void gen_extended_result(DisasContext *dc, int operation, int reg, TCGv src)
 {
     TCGv dst = tcg_temp_new(), result = tcg_temp_new();
 
-    gen_read_reg(dst, reg);
+    gen_read_reg(dc, dst, reg);
     if(operation == 4 || operation == 5) {
         tcg_gen_movcond_tl(operation == 4 ? TCG_COND_GT : TCG_COND_LT,
                            result, dst, src, dst, src);
-        gen_write_reg(reg, result);
+        gen_write_reg(dc, reg, result);
     } else if(operation == 6 || operation == 7) {
         TCGv high = tcg_temp_new();
 
@@ -680,15 +679,15 @@ static void gen_extended_result(int operation, int reg, TCGv src)
         } else {
             tcg_gen_mulu2_tl(result, high, dst, src);
         }
-        gen_write_reg(reg, result);
-        gen_write_reg((reg + 1) & 15, high);
+        gen_write_reg(dc, reg, result);
+        gen_write_reg(dc, (reg + 1) & 15, high);
         tcg_temp_free(high);
     } else if(operation == 14 || operation == 15) {
         TCGv condition = tcg_temp_new(), zero = tcg_const_tl(0);
 
         gen_condition(condition, operation == 14 ? 0 : 1);
         tcg_gen_movcond_tl(TCG_COND_NE, result, condition, zero, src, dst);
-        gen_write_reg(reg, result);
+        gen_write_reg(dc, reg, result);
         tcg_temp_free(zero);
         tcg_temp_free(condition);
     } else {
@@ -699,14 +698,14 @@ static void gen_extended_result(int operation, int reg, TCGv src)
         }
         gen_sz_flags(result);
         if(operation != 12) {
-            gen_write_reg(reg, result);
+            gen_write_reg(dc, reg, result);
         }
     }
     tcg_temp_free(result);
     tcg_temp_free(dst);
 }
 
-static void gen_int_float(int reg, TCGv src, bool is_unsigned, uint32_t pc)
+static void gen_int_float(DisasContext *dc, int reg, TCGv src, bool is_unsigned, uint32_t pc)
 {
     TCGv result = tcg_temp_new();
     TCGv operation = tcg_const_tl(is_unsigned ? RX_FPU_UTOF : RX_FPU_ITOF);
@@ -714,7 +713,7 @@ static void gen_int_float(int reg, TCGv src, bool is_unsigned, uint32_t pc)
 
     tcg_gen_movi_tl(cpu_pc, pc);
     gen_helper_rx_fpu(result, cpu_env, operation, zero, src);
-    gen_write_reg(reg, result);
+    gen_write_reg(dc, reg, result);
     tcg_temp_free(zero);
     tcg_temp_free(operation);
     tcg_temp_free(result);
@@ -750,8 +749,9 @@ static void gen_read_control(TCGv value, int cr, uint32_t pc)
     }
 }
 
-static void gen_write_control(DisasContextBase *base, int cr, TCGv value)
+static void gen_write_control(DisasContext *dc, int cr, TCGv value)
 {
+    DisasContextBase *base = &dc->base;
     switch(cr) {
         case 0: {
             TCGv preserved = tcg_temp_new();
@@ -769,7 +769,7 @@ static void gen_write_control(DisasContextBase *base, int cr, TCGv value)
             tcg_gen_or_tl(cpu_psw, preserved, updated);
             tcg_temp_free(updated);
             tcg_temp_free(preserved);
-            ((DisasContext *)base)->stop_after_instruction = true;
+            dc->stop_after_instruction = true;
             break;
         }
         case 1: break;
@@ -811,7 +811,7 @@ static void gen_alu_group(RXDecode *d, uint8_t b0)
         TCGv src = tcg_temp_new();
 
         gen_load_disp(d, src, ss, rsrc, size, ss == 3);
-        gen_alu(ooo, rdst, src);
+        gen_alu(d->dc, ooo, rdst, src);
         tcg_temp_free(src);
     }
 }
@@ -830,13 +830,13 @@ static void gen_mov_scaled(RXDecode *d, uint8_t b0)
     TCGv address = tcg_temp_new(), value = tcg_temp_new();
 
     rx_sync_pc(d);
-    gen_address_reg(address, base_reg, displacement * size);
+    gen_address_reg(d->dc, address, base_reg, displacement * size);
     if(load) {
-        gen_load_mem(value, address, size, !movu, d->base->mem_idx);
-        gen_write_reg(reg, value);
+        gen_load_mem(d->dc, value, address, size, !movu);
+        gen_write_reg(d->dc, reg, value);
     } else {
-        gen_read_reg(value, reg);
-        gen_store_mem(d->base, value, address, size);
+        gen_read_reg(d->dc, value, reg);
+        gen_store_mem(d->dc, value, address, size);
     }
     tcg_temp_free(value);
     tcg_temp_free(address);
@@ -862,7 +862,7 @@ static bool gen_mov_group(RXDecode *d, uint8_t b0)
 
     value = tcg_temp_new();
     if(ss == 3 && sd != 3) {
-        gen_read_reg(value, rdst);
+        gen_read_reg(d->dc, value, rdst);
         gen_store_disp(d, sd, rsrc, size, value, true);
     } else {
         gen_load_disp(d, value, ss, rsrc, size, true);
@@ -918,10 +918,10 @@ static void gen_push_return(RXDecode *d)
     TCGv stack = tcg_temp_new(), value = tcg_const_tl(d->pc + d->length);
 
     rx_sync_pc(d);
-    gen_read_reg(stack, 0);
+    gen_read_reg(d->dc, stack, 0);
     tcg_gen_subi_tl(stack, stack, 4);
-    gen_write_reg(0, stack);
-    gen_store_mem(d->base, value, stack, 4);
+    gen_write_reg(d->dc, 0, stack);
+    gen_store_mem(d->dc, value, stack, 4);
     tcg_temp_free(value);
     tcg_temp_free(stack);
 }
@@ -931,10 +931,10 @@ static void gen_rts(RXDecode *d)
     TCGv stack = tcg_temp_new(), target = tcg_temp_new();
 
     rx_sync_pc(d);
-    gen_read_reg(stack, 0);
-    gen_load_mem(target, stack, 4, false, d->base->mem_idx);
+    gen_read_reg(d->dc, stack, 0);
+    gen_load_mem(d->dc, target, stack, 4, false);
     tcg_gen_addi_tl(stack, stack, 4);
-    gen_write_reg(0, stack);
+    gen_write_reg(d->dc, 0, stack);
     tcg_gen_mov_tl(cpu_pc, target);
     tcg_temp_free(target);
     tcg_temp_free(stack);
@@ -963,18 +963,18 @@ static bool gen_rtsd(RXDecode *d)
     stack = tcg_temp_new();
     value = tcg_temp_new();
     rx_sync_pc(d);
-    gen_read_reg(stack, 0);
+    gen_read_reg(d->dc, stack, 0);
     tcg_gen_addi_tl(stack, stack, adjustment);
-    gen_write_reg(0, stack);
+    gen_write_reg(d->dc, 0, stack);
     for(int reg = first; reg <= last; reg++) {
-        gen_load_mem(value, stack, 4, false, d->base->mem_idx);
+        gen_load_mem(d->dc, value, stack, 4, false);
         tcg_gen_addi_tl(stack, stack, 4);
-        gen_write_reg(0, stack);
-        gen_write_reg(reg, value);
+        gen_write_reg(d->dc, 0, stack);
+        gen_write_reg(d->dc, reg, value);
     }
-    gen_load_mem(value, stack, 4, false, d->base->mem_idx);
+    gen_load_mem(d->dc, value, stack, 4, false);
     tcg_gen_addi_tl(stack, stack, 4);
-    gen_write_reg(0, stack);
+    gen_write_reg(d->dc, 0, stack);
     tcg_gen_mov_tl(cpu_pc, value);
     tcg_temp_free(value);
     tcg_temp_free(stack);
@@ -988,12 +988,12 @@ static void gen_rtsd_short(RXDecode *d)
     TCGv stack = tcg_temp_new(), target = tcg_temp_new();
 
     rx_sync_pc(d);
-    gen_read_reg(stack, 0);
+    gen_read_reg(d->dc, stack, 0);
     tcg_gen_addi_tl(stack, stack, adjustment);
-    gen_write_reg(0, stack);
-    gen_load_mem(target, stack, 4, false, d->base->mem_idx);
+    gen_write_reg(d->dc, 0, stack);
+    gen_load_mem(d->dc, target, stack, 4, false);
     tcg_gen_addi_tl(stack, stack, 4);
-    gen_write_reg(0, stack);
+    gen_write_reg(d->dc, 0, stack);
     tcg_gen_mov_tl(cpu_pc, target);
     tcg_temp_free(target);
     tcg_temp_free(stack);
@@ -1014,7 +1014,7 @@ static bool gen_reg_branch(RXDecode *d)
     if(hi == 0x10 || hi == 0x50) {
         gen_push_return(d);
     }
-    gen_read_reg(target, reg);
+    gen_read_reg(d->dc, target, reg);
     if(hi == 0x40 || hi == 0x50) {
         /* BSR.L Rn branches to the instruction address plus Rn.  Only the
          * return address pushed on the stack uses the next instruction. */
@@ -1067,23 +1067,23 @@ static bool gen_memex(RXDecode *d)
 
         src = tcg_temp_new();
         if(ss == 3) {
-            gen_read_reg(src, rsrc);
+            gen_read_reg(d->dc, src, rsrc);
             gen_apply_size(src, size, is_signed);
         } else {
             uint32_t displacement = rx_disp(d, ss, size);
 
             address = tcg_temp_new();
             rx_sync_pc(d);
-            gen_address_reg(address, rsrc, displacement);
-            gen_load_mem(src, address, size, is_signed, d->base->mem_idx);
+            gen_address_reg(d->dc, address, rsrc, displacement);
+            gen_load_mem(d->dc, src, address, size, is_signed);
         }
 
         switch(op2) {
             case 0x00:
-                gen_carry_alu(rdst, src, true);
+                gen_carry_alu(d->dc, rdst, src, true);
                 break;
             case 0x02:
-                gen_carry_alu(rdst, src, false);
+                gen_carry_alu(d->dc, rdst, src, false);
                 break;
             case 0x04:
             case 0x05:
@@ -1091,34 +1091,34 @@ static bool gen_memex(RXDecode *d)
             case 0x07:
             case 0x0c:
             case 0x0d:
-                gen_extended_result(op2, rdst, src);
+                gen_extended_result(d->dc, op2, rdst, src);
                 break;
             case 0x08:
-                gen_division(rdst, src, true);
+                gen_division(d->dc, rdst, src, true);
                 break;
             case 0x09:
-                gen_division(rdst, src, false);
+                gen_division(d->dc, rdst, src, false);
                 break;
             case 0x10: {
                 TCGv dst = tcg_temp_new();
 
                 if(ss == 3) {
-                    gen_read_reg(dst, rdst);
-                    gen_write_reg(rsrc, dst);
-                    gen_write_reg(rdst, src);
+                    gen_read_reg(d->dc, dst, rdst);
+                    gen_write_reg(d->dc, rsrc, dst);
+                    gen_write_reg(d->dc, rdst, src);
                 } else {
-                    gen_read_reg(dst, rdst);
-                    gen_store_mem(d->base, dst, address, size);
-                    gen_write_reg(rdst, src);
+                    gen_read_reg(d->dc, dst, rdst);
+                    gen_store_mem(d->dc, dst, address, size);
+                    gen_write_reg(d->dc, rdst, src);
                 }
                 tcg_temp_free(dst);
                 break;
             }
             case 0x11:
-                gen_int_float(rdst, src, false, d->pc);
+                gen_int_float(d->dc, rdst, src, false, d->pc);
                 break;
             default:
-                gen_int_float(rdst, src, true, d->pc);
+                gen_int_float(d->dc, rdst, src, true, d->pc);
                 break;
         }
         if(has_address) {
@@ -1140,9 +1140,9 @@ static bool gen_memex(RXDecode *d)
 
         gen_load_disp(d, src, ss, rs, size, is_signed);
         if(grp == 0) {
-            gen_alu(op, rd, src);
+            gen_alu(d->dc, op, rd, src);
         } else {
-            gen_alu(op == 0 ? 4 : 5, rd, src);
+            gen_alu(d->dc, op == 0 ? 4 : 5, rd, src);
         }
         tcg_temp_free(src);
     }
@@ -1156,9 +1156,9 @@ static void gen_imm4(RXDecode *d, uint8_t b0)
     TCGv value = tcg_const_tl(b1 >> 4);
 
     if(b0 == 0x66) {
-        gen_write_reg(b1 & 15, value);
+        gen_write_reg(d->dc, b1 & 15, value);
     } else {
-        gen_alu(b0 - 0x60, b1 & 15, value);
+        gen_alu(d->dc, b0 - 0x60, b1 & 15, value);
     }
     tcg_temp_free(value);
 }
@@ -1169,7 +1169,7 @@ static void gen_shift_imm5(RXDecode *d, uint8_t b0)
     uint8_t b1 = rx_next8(d);
     int count = ((b0 & 1) << 4) | (b1 >> 4);
 
-    gen_shift_imm((b0 - 0x68) / 2, count, b1 & 15, b1 & 15);
+    gen_shift_imm(d->dc, (b0 - 0x68) / 2, count, b1 & 15, b1 & 15);
 }
 
 /* 0x6E/0x6F: PUSHM/POPM. */
@@ -1188,19 +1188,19 @@ static bool gen_push_pop_m(RXDecode *d, uint8_t b0)
     rx_sync_pc(d);
     if(b0 == 0x6e) {
         for(int reg = last; reg >= first; reg--) {
-            gen_read_reg(value, reg);
-            gen_read_reg(stack, 0);
+            gen_read_reg(d->dc, value, reg);
+            gen_read_reg(d->dc, stack, 0);
             tcg_gen_subi_tl(stack, stack, 4);
-            gen_write_reg(0, stack);
-            gen_store_mem(d->base, value, stack, 4);
+            gen_write_reg(d->dc, 0, stack);
+            gen_store_mem(d->dc, value, stack, 4);
         }
     } else {
         for(int reg = first; reg <= last; reg++) {
-            gen_read_reg(stack, 0);
-            gen_load_mem(value, stack, 4, false, d->base->mem_idx);
+            gen_read_reg(d->dc, stack, 0);
+            gen_load_mem(d->dc, value, stack, 4, false);
             tcg_gen_addi_tl(stack, stack, 4);
-            gen_write_reg(0, stack);
-            gen_write_reg(reg, value);
+            gen_write_reg(d->dc, 0, stack);
+            gen_write_reg(d->dc, reg, value);
         }
     }
     tcg_temp_free(value);
@@ -1215,9 +1215,9 @@ static void gen_add_imm(RXDecode *d, uint8_t b0)
     uint32_t immediate = rx_imm(d, b0 & 3);
     TCGv src = tcg_temp_new(), value = tcg_const_tl(immediate), result = tcg_temp_new();
 
-    gen_read_reg(src, b1 >> 4);
+    gen_read_reg(d->dc, src, b1 >> 4);
     gen_alu_values(2, src, value, result);
-    gen_write_reg(b1 & 15, result);
+    gen_write_reg(d->dc, b1 & 15, result);
     tcg_temp_free(result);
     tcg_temp_free(value);
     tcg_temp_free(src);
@@ -1237,9 +1237,9 @@ static bool gen_imm_alu(RXDecode *d, uint8_t b0)
         immediate = rx_next8(d);
         value = tcg_const_tl(immediate);
         if(opsel == 4) {
-            gen_write_reg(rd, value);
+            gen_write_reg(d->dc, rd, value);
         } else {
-            gen_alu(1, rd, value);
+            gen_alu(d->dc, 1, rd, value);
         }
         tcg_temp_free(value);
         return true;
@@ -1250,7 +1250,7 @@ static bool gen_imm_alu(RXDecode *d, uint8_t b0)
     immediate = rx_imm(d, b0 & 3);
     value = tcg_const_tl(immediate);
     op = opsel == 0 ? 1 : opsel == 1 ? 3 : opsel == 2 ? 4 : 5;
-    gen_alu(op, rd, value);
+    gen_alu(d->dc, op, rd, value);
     tcg_temp_free(value);
     return true;
 }
@@ -1261,7 +1261,7 @@ static void gen_bit_imm_group(RXDecode *d, uint8_t b0)
     uint8_t b1 = rx_next8(d);
     int bit = ((b0 & 1) << 4) | (b1 >> 4);
 
-    gen_bit_imm((b0 - 0x78) / 2, bit, b1 & 15);
+    gen_bit_imm(d->dc, (b0 - 0x78) / 2, bit, b1 & 15);
 }
 
 static bool gen_push_pop_control(RXDecode *d, int op, int cr)
@@ -1278,16 +1278,16 @@ static bool gen_push_pop_control(RXDecode *d, int op, int cr)
     if(push) {
         gen_read_control(value, cr, d->pc);
     }
-    gen_read_reg(stack, 0);
+    gen_read_reg(d->dc, stack, 0);
     if(push) {
         tcg_gen_subi_tl(stack, stack, 4);
-        gen_write_reg(0, stack);
-        gen_store_mem(d->base, value, stack, 4);
+        gen_write_reg(d->dc, 0, stack);
+        gen_store_mem(d->dc, value, stack, 4);
     } else {
-        gen_load_mem(value, stack, 4, false, d->base->mem_idx);
+        gen_load_mem(d->dc, value, stack, 4, false);
         tcg_gen_addi_tl(stack, stack, 4);
-        gen_write_reg(0, stack);
-        gen_write_control(d->base, cr, value);
+        gen_write_reg(d->dc, 0, stack);
+        gen_write_control(d->dc, cr, value);
     }
     tcg_temp_free(value);
     tcg_temp_free(stack);
@@ -1303,22 +1303,22 @@ static bool gen_unary_group(RXDecode *d)
 
     switch(hi) {
         case 0:
-            gen_reg_logic(0x3b, lo, lo);
+            gen_reg_logic(d->dc, 0x3b, lo, lo);
             return true;
         case 1:
-            gen_unary(1, lo, lo);
+            gen_unary(d->dc, 1, lo, lo);
             return true;
         case 2:
-            gen_unary(2, lo, lo);
+            gen_unary(d->dc, 2, lo, lo);
             return true;
         case 3:
-            gen_unary(3, lo, lo);
+            gen_unary(d->dc, 3, lo, lo);
             return true;
         case 4:
-            gen_rotate_carry(lo, false);
+            gen_rotate_carry(d->dc, lo, false);
             return true;
         case 5:
-            gen_rotate_carry(lo, true);
+            gen_rotate_carry(d->dc, lo, true);
             return true;
         case 6:
         case 7:
@@ -1329,17 +1329,17 @@ static bool gen_unary_group(RXDecode *d)
             int size = 1 << (hi - 8);
             TCGv stack = tcg_temp_new(), value = tcg_temp_new();
 
-            gen_read_reg(value, lo);
+            gen_read_reg(d->dc, value, lo);
             if(size == 1) {
                 tcg_gen_andi_tl(value, value, 0xff);
             } else if(size == 2) {
                 tcg_gen_andi_tl(value, value, 0xffff);
             }
             rx_sync_pc(d);
-            gen_read_reg(stack, 0);
+            gen_read_reg(d->dc, stack, 0);
             tcg_gen_subi_tl(stack, stack, 4);
-            gen_write_reg(0, stack);
-            gen_store_mem(d->base, value, stack, 4);
+            gen_write_reg(d->dc, 0, stack);
+            gen_store_mem(d->dc, value, stack, 4);
             tcg_temp_free(value);
             tcg_temp_free(stack);
             return true;
@@ -1348,11 +1348,11 @@ static bool gen_unary_group(RXDecode *d)
             TCGv stack = tcg_temp_new(), value = tcg_temp_new();
 
             rx_sync_pc(d);
-            gen_read_reg(stack, 0);
-            gen_load_mem(value, stack, 4, false, d->base->mem_idx);
+            gen_read_reg(d->dc, stack, 0);
+            gen_load_mem(d->dc, value, stack, 4, false);
             tcg_gen_addi_tl(stack, stack, 4);
-            gen_write_reg(0, stack);
-            gen_write_reg(lo, value);
+            gen_write_reg(d->dc, 0, stack);
+            gen_write_reg(d->dc, lo, value);
             tcg_temp_free(value);
             tcg_temp_free(stack);
             return true;
@@ -1378,7 +1378,7 @@ static void gen_flag(RXDecode *d, uint8_t b1)
         tcg_gen_ori_tl(cpu_psw, cpu_psw, bit);
     }
     if(bit & (PSW_I | PSW_U)) {
-        ((DisasContext *)d->base)->stop_after_instruction = true;
+        d->dc->stop_after_instruction = true;
     }
 }
 
@@ -1399,17 +1399,17 @@ static bool gen_memory_bit(RXDecode *d, uint8_t b0)
         value = tcg_temp_new();
         address = tcg_temp_new();
         rx_sync_pc(d);
-        gen_address_reg(address, b1 >> 4, displacement);
-        gen_load_mem(value, address, size, false, d->base->mem_idx);
-        gen_read_reg(stack, 0);
+        gen_address_reg(d->dc, address, b1 >> 4, displacement);
+        gen_load_mem(d->dc, value, address, size, false);
+        gen_read_reg(d->dc, stack, 0);
         tcg_gen_subi_tl(stack, stack, 4);
-        gen_write_reg(0, stack);
+        gen_write_reg(d->dc, 0, stack);
         if(size == 1) {
             tcg_gen_andi_tl(value, value, 0xff);
         } else if(size == 2) {
             tcg_gen_andi_tl(value, value, 0xffff);
         }
-        gen_store_mem(d->base, value, stack, 4);
+        gen_store_mem(d->dc, value, stack, 4);
         tcg_temp_free(stack);
         tcg_temp_free(address);
         tcg_temp_free(value);
@@ -1426,16 +1426,16 @@ static bool gen_memory_bit(RXDecode *d, uint8_t b0)
         uint32_t displacement = rx_disp(d, sd, 1);
 
         rx_sync_pc(d);
-        gen_address_reg(address, rdst, displacement);
+        gen_address_reg(d->dc, address, rdst, displacement);
     }
-    gen_load_mem(value, address, 1, false, d->base->mem_idx);
+    gen_load_mem(d->dc, value, address, 1, false);
     if(b0 < 0xf4) {
         if(b1 & 8) {
             tcg_gen_andc_tl(value, value, mask);
         } else {
             tcg_gen_or_tl(value, value, mask);
         }
-        gen_store_mem(d->base, value, address, 1);
+        gen_store_mem(d->dc, value, address, 1);
     } else {
         tcg_gen_and_tl(value, value, mask);
         gen_bit_test(value);
@@ -1475,14 +1475,14 @@ static bool gen_mov_imm(RXDecode *d, uint8_t b0)
 
         tcg_gen_mov_tl(result, value);
         gen_apply_size(result, size, true);
-        gen_write_reg(rdst, result);
+        gen_write_reg(d->dc, rdst, result);
         tcg_temp_free(result);
     } else {
         TCGv address = tcg_temp_new();
 
         rx_sync_pc(d);
-        gen_address_reg(address, rdst, displacement);
-        gen_store_mem(d->base, value, address, size);
+        gen_address_reg(d->dc, address, rdst, displacement);
+        gen_store_mem(d->dc, value, address, size);
         tcg_temp_free(address);
     }
     tcg_temp_free(value);
@@ -1506,17 +1506,17 @@ static bool gen_extended_0xfc(RXDecode *d)
         TCGv bit = tcg_temp_new(), mask = tcg_const_tl(1);
         TCGv value = tcg_temp_new(), address = tcg_temp_new();
 
-        gen_read_reg(bit, bsrc);
+        gen_read_reg(d->dc, bit, bsrc);
         tcg_gen_andi_tl(bit, bit, bit_mask);
         tcg_gen_shl_tl(mask, mask, bit);
         if(sd == 3) {
-            gen_read_reg(value, bdst);
+            gen_read_reg(d->dc, value, bdst);
         } else {
             uint32_t displacement = rx_disp(d, sd, size);
 
             rx_sync_pc(d);
-            gen_address_reg(address, bdst, displacement);
-            gen_load_mem(value, address, size, false, d->base->mem_idx);
+            gen_address_reg(d->dc, address, bdst, displacement);
+            gen_load_mem(d->dc, value, address, size, false);
         }
         if(bit_op == 2) {
             tcg_gen_and_tl(value, value, mask);
@@ -1531,9 +1531,9 @@ static bool gen_extended_0xfc(RXDecode *d)
                 tcg_gen_xor_tl(value, value, mask);
             }
             if(sd == 3) {
-                gen_write_reg(bdst, value);
+                gen_write_reg(d->dc, bdst, value);
             } else {
-                gen_store_mem(d->base, value, address, size);
+                gen_store_mem(d->dc, value, address, size);
             }
         }
         tcg_temp_free(address);
@@ -1552,10 +1552,10 @@ static bool gen_extended_0xfc(RXDecode *d)
         if(ss == 3) {
             TCGv src = tcg_temp_new(), dst = tcg_temp_new();
 
-            gen_read_reg(src, xsrc);
-            gen_read_reg(dst, xdst);
-            gen_write_reg(xdst, src);
-            gen_write_reg(xsrc, dst);
+            gen_read_reg(d->dc, src, xsrc);
+            gen_read_reg(d->dc, dst, xdst);
+            gen_write_reg(d->dc, xdst, src);
+            gen_write_reg(d->dc, xsrc, dst);
             tcg_temp_free(dst);
             tcg_temp_free(src);
         } else {
@@ -1563,11 +1563,11 @@ static bool gen_extended_0xfc(RXDecode *d)
             uint32_t displacement = rx_disp(d, ss, 1);
 
             rx_sync_pc(d);
-            gen_address_reg(address, xsrc, displacement);
-            gen_load_mem(mem, address, 1, false, d->base->mem_idx);
-            gen_read_reg(dst, xdst);
-            gen_store_mem(d->base, dst, address, 1);
-            gen_write_reg(xdst, mem);
+            gen_address_reg(d->dc, address, xsrc, displacement);
+            gen_load_mem(d->dc, mem, address, 1, false);
+            gen_read_reg(d->dc, dst, xdst);
+            gen_store_mem(d->dc, dst, address, 1);
+            gen_write_reg(d->dc, xdst, mem);
             tcg_temp_free(dst);
             tcg_temp_free(mem);
             tcg_temp_free(address);
@@ -1599,7 +1599,7 @@ static bool gen_extended_0xfc(RXDecode *d)
         uint32_t mask;
         TCGv value, dst;
 
-        if(!((DisasContext *)d->base)->is_v3) {
+        if(!d->dc->is_v3) {
             return false;
         }
         field = rx_next16(d);
@@ -1612,7 +1612,7 @@ static bool gen_extended_0xfc(RXDecode *d)
         mask = width == 32 ? UINT32_MAX : (1u << width) - 1;
         value = tcg_temp_new();
         dst = tcg_temp_new();
-        gen_read_reg(value, b2 >> 4);
+        gen_read_reg(d->dc, value, b2 >> 4);
         if(width == 32) {
             tcg_gen_shri_tl(value, value, slsb);
         } else if(slsb + width <= 32) {
@@ -1628,7 +1628,7 @@ static bool gen_extended_0xfc(RXDecode *d)
                 tcg_gen_shli_tl(value, value, dlsb);
             }
         } else {
-            gen_read_reg(dst, b2 & 15);
+            gen_read_reg(d->dc, dst, b2 & 15);
             if(dlsb + width <= 32) {
                 tcg_gen_deposit_i32(dst, dst, value, dlsb, width);
             } else {
@@ -1640,7 +1640,7 @@ static bool gen_extended_0xfc(RXDecode *d)
             }
             tcg_gen_mov_tl(value, dst);
         }
-        gen_write_reg(b2 & 15, value);
+        gen_write_reg(d->dc, b2 & 15, value);
         tcg_temp_free(dst);
         tcg_temp_free(value);
         return true;
@@ -1661,18 +1661,18 @@ static bool gen_extended_0xfc(RXDecode *d)
         src = tcg_temp_new();
         rx_sync_pc(d);
         if(fsd == 3) {
-            gen_read_reg(src, fsrc_reg);
+            gen_read_reg(d->dc, src, fsrc_reg);
         } else {
             TCGv address = tcg_temp_new();
             uint32_t displacement = rx_disp(d, fsd, 4);
 
-            gen_address_reg(address, fsrc_reg, displacement);
-            gen_load_mem(src, address, 4, false, d->base->mem_idx);
+            gen_address_reg(d->dc, address, fsrc_reg, displacement);
+            gen_load_mem(d->dc, src, address, 4, false);
             tcg_temp_free(address);
         }
         if(op <= RX_FPU_DIV) {
             dst = tcg_temp_new();
-            gen_read_reg(dst, fdst_reg);
+            gen_read_reg(d->dc, dst, fdst_reg);
         } else {
             dst = tcg_const_tl(0);
         }
@@ -1682,7 +1682,7 @@ static bool gen_extended_0xfc(RXDecode *d)
             TCGv operation = tcg_const_tl(op), result = tcg_temp_new();
 
             gen_helper_rx_fpu(result, cpu_env, operation, dst, src);
-            gen_write_reg(fdst_reg, result);
+            gen_write_reg(d->dc, fdst_reg, result);
             tcg_temp_free(result);
             tcg_temp_free(operation);
         }
@@ -1703,14 +1703,14 @@ static bool gen_extended_0xfc(RXDecode *d)
             uint32_t displacement = rx_disp(d, alu_sd, 1);
 
             rx_sync_pc(d);
-            gen_address_reg(address, b2 >> 4, displacement);
-            gen_load_mem(value, address, 1, false, d->base->mem_idx);
+            gen_address_reg(d->dc, address, b2 >> 4, displacement);
+            gen_load_mem(d->dc, value, address, 1, false);
             if(alu_op == 12) {
-                gen_extended_result(12, adst, value);
+                gen_extended_result(d->dc, 12, adst, value);
             } else if(alu_op == 13) {
-                gen_extended_result(13, adst, value);
+                gen_extended_result(d->dc, 13, adst, value);
             } else {
-                gen_int_float(adst, value, alu_op == 21, d->pc);
+                gen_int_float(d->dc, adst, value, alu_op == 21, d->pc);
             }
             tcg_temp_free(address);
             tcg_temp_free(value);
@@ -1727,18 +1727,18 @@ static bool gen_extended_0xfc(RXDecode *d)
         TCGv value = tcg_temp_new();
 
         if(sd == 3) {
-            gen_read_reg(value, dst);
+            gen_read_reg(d->dc, value, dst);
             gen_bit_cond_value(value, bit, cond);
-            gen_write_reg(dst, value);
+            gen_write_reg(d->dc, dst, value);
         } else {
             uint32_t displacement = rx_disp(d, sd, 1);
             TCGv address = tcg_temp_new();
 
             rx_sync_pc(d);
-            gen_address_reg(address, dst, displacement);
-            gen_load_mem(value, address, 1, false, d->base->mem_idx);
+            gen_address_reg(d->dc, address, dst, displacement);
+            gen_load_mem(d->dc, value, address, 1, false);
             gen_bit_cond_value(value, bit, cond);
-            gen_store_mem(d->base, value, address, 1);
+            gen_store_mem(d->dc, value, address, 1);
             tcg_temp_free(address);
         }
         tcg_temp_free(value);
@@ -1753,10 +1753,10 @@ static bool gen_extended_0xfc(RXDecode *d)
         switch(b1) {
             case 0x07:
             case 0x0f:
-                gen_unary(b1 == 0x07 ? 1 : 2, rsrc, rdst);
+                gen_unary(d->dc, b1 == 0x07 ? 1 : 2, rsrc, rdst);
                 return true;
             case 0x3b:
-                gen_reg_logic(0x3b, rsrc, rdst);
+                gen_reg_logic(d->dc, 0x3b, rsrc, rdst);
                 return true;
             case 0x03: case 0x0b:
             case 0x13: case 0x17: case 0x1b: case 0x1f:
@@ -1768,13 +1768,13 @@ static bool gen_extended_0xfc(RXDecode *d)
                 return false;
         }
         src = tcg_temp_new();
-        gen_read_reg(src, rsrc);
+        gen_read_reg(d->dc, src, rsrc);
         switch(b1) {
             case 0x03:
-                gen_carry_alu(rdst, src, true);
+                gen_carry_alu(d->dc, rdst, src, true);
                 break;
             case 0x0b:
-                gen_carry_alu(rdst, src, false);
+                gen_carry_alu(d->dc, rdst, src, false);
                 break;
             case 0x13:
             case 0x17:
@@ -1784,22 +1784,22 @@ static bool gen_extended_0xfc(RXDecode *d)
             case 0x37:
             case 0x4b:
             case 0x4f:
-                gen_extended_result(b1 == 0x13 ? 4 : b1 == 0x17 ? 5 :
+                gen_extended_result(d->dc, b1 == 0x13 ? 4 : b1 == 0x17 ? 5 :
                                     b1 == 0x1b ? 6 : b1 == 0x1f ? 7 :
                                     b1 == 0x33 ? 12 : b1 == 0x37 ? 13 :
                                     b1 == 0x4b ? 14 : 15, rdst, src);
                 break;
             case 0x23:
-                gen_division(rdst, src, true);
+                gen_division(d->dc, rdst, src, true);
                 break;
             case 0x27:
-                gen_division(rdst, src, false);
+                gen_division(d->dc, rdst, src, false);
                 break;
             case 0x47:
-                gen_int_float(rdst, src, false, d->pc);
+                gen_int_float(d->dc, rdst, src, false, d->pc);
                 break;
             default:
-                gen_int_float(rdst, src, true, d->pc);
+                gen_int_float(d->dc, rdst, src, true, d->pc);
                 break;
         }
         tcg_temp_free(src);
@@ -1828,8 +1828,8 @@ static bool gen_extended_0xfd(RXDecode *d)
             TCGv mode_arg = tcg_const_tl(mode), form = tcg_const_tl(b1 & 3);
             TCGv src1 = tcg_temp_new(), src2 = tcg_temp_new();
 
-            gen_read_reg(src1, b2 >> 4);
-            gen_read_reg(src2, b2 & 15);
+            gen_read_reg(d->dc, src1, b2 >> 4);
+            gen_read_reg(d->dc, src2, b2 & 15);
             gen_helper_rx_dsp_mul(cpu_env, mode_arg, form, select, src1, src2);
             tcg_temp_free(src2);
             tcg_temp_free(src1);
@@ -1840,7 +1840,7 @@ static bool gen_extended_0xfd(RXDecode *d)
             TCGv select = tcg_const_tl(b2 >> 7);
             TCGv field = tcg_const_tl(selector), src = tcg_temp_new();
 
-            gen_read_reg(src, b2 & 15);
+            gen_read_reg(d->dc, src, b2 & 15);
             gen_helper_rx_dsp_mvtac(cpu_env, select, field, src);
             tcg_temp_free(src);
             tcg_temp_free(field);
@@ -1862,7 +1862,7 @@ static bool gen_extended_0xfd(RXDecode *d)
             TCGv result = tcg_temp_new();
 
             gen_helper_rx_dsp_mvfac(result, cpu_env, select, field, shift);
-            gen_write_reg(b2 & 15, result);
+            gen_write_reg(d->dc, b2 & 15, result);
             tcg_temp_free(result);
             tcg_temp_free(shift);
             tcg_temp_free(field);
@@ -1903,21 +1903,21 @@ static bool gen_extended_0xfd(RXDecode *d)
         address = tcg_temp_new();
         value = tcg_temp_new();
         rx_sync_pc(d);
-        gen_read_reg(address, base_reg);
+        gen_read_reg(d->dc, address, base_reg);
         if(pre) {
             tcg_gen_subi_tl(address, address, size);
-            gen_write_reg(base_reg, address);
+            gen_write_reg(d->dc, base_reg, address);
         }
         if(load) {
-            gen_load_mem(value, address, size, is_signed, d->base->mem_idx);
-            gen_write_reg(data_reg, value);
+            gen_load_mem(d->dc, value, address, size, is_signed);
+            gen_write_reg(d->dc, data_reg, value);
         } else {
-            gen_read_reg(value, data_reg);
-            gen_store_mem(d->base, value, address, size);
+            gen_read_reg(d->dc, value, data_reg);
+            gen_store_mem(d->dc, value, address, size);
         }
         if(!pre) {
             tcg_gen_addi_tl(address, address, size);
-            gen_write_reg(base_reg, address);
+            gen_write_reg(d->dc, base_reg, address);
         }
         tcg_temp_free(value);
         tcg_temp_free(address);
@@ -1930,7 +1930,7 @@ static bool gen_extended_0xfd(RXDecode *d)
         int count = ((b1 & 1) << 4) | (b2 >> 4);
         TCGv value = tcg_const_tl(count);
 
-        gen_rotate(b2 & 15, value, (b1 & 2) != 0);
+        gen_rotate(d->dc, b2 & 15, value, (b1 & 2) != 0);
         tcg_temp_free(value);
         return true;
     }
@@ -1950,14 +1950,14 @@ static bool gen_extended_0xfd(RXDecode *d)
         src = tcg_const_tl(immediate);
         dst = tcg_temp_new();
         rx_sync_pc(d);
-        gen_read_reg(dst, rd);
+        gen_read_reg(d->dc, dst, rd);
         if(op == RX_FPU_CMP) {
             gen_helper_rx_fcmp(cpu_env, dst, src);
         } else {
             TCGv operation = tcg_const_tl(op), result = tcg_temp_new();
 
             gen_helper_rx_fpu(result, cpu_env, operation, dst, src);
-            gen_write_reg(rd, result);
+            gen_write_reg(d->dc, rd, result);
             tcg_temp_free(result);
             tcg_temp_free(operation);
         }
@@ -1975,7 +1975,7 @@ static bool gen_extended_0xfd(RXDecode *d)
     if(b1 >= 0xe0) {
         uint8_t b2 = rx_next8(d);
 
-        gen_bit_cond_value(gen_reg(b2 & 15), b1 & 0x1f, b2 >> 4);
+        gen_bit_cond_value(gen_reg(d->dc, b2 & 15), b1 & 0x1f, b2 >> 4);
         return true;
     }
 
@@ -1992,7 +1992,7 @@ static bool gen_extended_0xfd(RXDecode *d)
                 return false;
             }
             value = tcg_const_tl(rx_imm(d, im));
-            gen_write_control(d->base, cr, value);
+            gen_write_control(d->dc, cr, value);
             tcg_temp_free(value);
             return true;
         }
@@ -2016,16 +2016,16 @@ static bool gen_extended_0xfd(RXDecode *d)
             value = tcg_const_tl(immediate);
             switch(opn) {
                 case 2:
-                    gen_carry_alu(rd, value, false);
+                    gen_carry_alu(d->dc, rd, value, false);
                     break;
                 case 8:
-                    gen_division(rd, value, true);
+                    gen_division(d->dc, rd, value, true);
                     break;
                 case 9:
-                    gen_division(rd, value, false);
+                    gen_division(d->dc, rd, value, false);
                     break;
                 default:
-                    gen_extended_result(opn, rd, value);
+                    gen_extended_result(d->dc, opn, rd, value);
                     break;
             }
             tcg_temp_free(value);
@@ -2039,7 +2039,7 @@ static bool gen_extended_0xfd(RXDecode *d)
         case 0x62: {
             uint8_t b2 = rx_next8(d);
 
-            gen_shift_reg(b1 - 0x60, b2 >> 4, b2 & 15);
+            gen_shift_reg(d->dc, b1 - 0x60, b2 >> 4, b2 & 15);
             return true;
         }
         case 0x64:
@@ -2047,9 +2047,9 @@ static bool gen_extended_0xfd(RXDecode *d)
             uint8_t b2 = rx_next8(d);
             TCGv count = tcg_temp_new();
 
-            gen_read_reg(count, b2 >> 4);
+            gen_read_reg(d->dc, count, b2 >> 4);
             tcg_gen_andi_tl(count, count, 31);
-            gen_rotate(b2 & 15, count, b1 == 0x66);
+            gen_rotate(d->dc, b2 & 15, count, b1 == 0x66);
             tcg_temp_free(count);
             return true;
         }
@@ -2058,7 +2058,7 @@ static bool gen_extended_0xfd(RXDecode *d)
             uint8_t b2 = rx_next8(d);
             TCGv src = tcg_temp_new(), result = tcg_temp_new();
 
-            gen_read_reg(src, b2 >> 4);
+            gen_read_reg(d->dc, src, b2 >> 4);
             if(b1 == 0x67) {
                 tcg_gen_bswap32_tl(result, src);
             } else {
@@ -2068,7 +2068,7 @@ static bool gen_extended_0xfd(RXDecode *d)
                 tcg_gen_andi_tl(src, src, 0xff00ff00u);
                 tcg_gen_or_tl(result, result, src);
             }
-            gen_write_reg(b2 & 15, result);
+            gen_write_reg(d->dc, b2 & 15, result);
             tcg_temp_free(result);
             tcg_temp_free(src);
             return true;
@@ -2083,8 +2083,8 @@ static bool gen_extended_0xfd(RXDecode *d)
                 return false;
             }
             value = tcg_temp_new();
-            gen_read_reg(value, b2 >> 4);
-            gen_write_control(d->base, cr, value);
+            gen_read_reg(d->dc, value, b2 >> 4);
+            gen_write_control(d->dc, cr, value);
             tcg_temp_free(value);
             return true;
         }
@@ -2099,7 +2099,7 @@ static bool gen_extended_0xfd(RXDecode *d)
             }
             value = tcg_temp_new();
             gen_read_control(value, cr, d->pc);
-            gen_write_reg(b2 & 15, value);
+            gen_write_reg(d->dc, b2 & 15, value);
             tcg_temp_free(value);
             return true;
         }
@@ -2109,7 +2109,7 @@ static bool gen_extended_0xfd(RXDecode *d)
                 uint8_t b2 = rx_next8(d);
                 int count = ((b1 >> 4) & 1) * 16 + (b1 & 15);
 
-                gen_shift_imm((b1 - 0x80) / 0x20, count, b2 >> 4, b2 & 15);
+                gen_shift_imm(d->dc, (b1 - 0x80) / 0x20, count, b2 >> 4, b2 & 15);
                 return true;
             }
             return false;
@@ -2137,18 +2137,18 @@ static bool gen_indexed_mov(RXDecode *d)
     index = tcg_temp_new();
     value = tcg_temp_new();
     rx_sync_pc(d);
-    gen_read_reg(index, isrc);
-    gen_read_reg(address, bsrc);
+    gen_read_reg(d->dc, index, isrc);
+    gen_read_reg(d->dc, address, bsrc);
     if(sz != 0) {
         tcg_gen_shli_tl(index, index, sz);
     }
     tcg_gen_add_tl(address, address, index);
     if(mode == 0) {
-        gen_read_reg(value, rdst);
-        gen_store_mem(d->base, value, address, size);
+        gen_read_reg(d->dc, value, rdst);
+        gen_store_mem(d->dc, value, address, size);
     } else {
-        gen_load_mem(value, address, size, mode == 1, d->base->mem_idx);
-        gen_write_reg(rdst, value);
+        gen_load_mem(d->dc, value, address, size, mode == 1);
+        gen_write_reg(d->dc, rdst, value);
     }
     tcg_temp_free(value);
     tcg_temp_free(index);
@@ -2177,18 +2177,18 @@ static bool gen_three_reg(RXDecode *d)
     a = tcg_temp_new();
     b = tcg_temp_new();
     result = tcg_temp_new();
-    gen_read_reg(a, srca);
-    gen_read_reg(b, srcb);
+    gen_read_reg(d->dc, a, srca);
+    gen_read_reg(d->dc, b, srcb);
     if(op == 8 || op == 10 || op == 11) {
         TCGv operation = tcg_const_tl(op - 8);
 
         rx_sync_pc(d);
         gen_helper_rx_fpu(result, cpu_env, operation, b, a);
-        gen_write_reg(rdst, result);
+        gen_write_reg(d->dc, rdst, result);
         tcg_temp_free(operation);
     } else {
         gen_alu_values(op, b, a, result);
-        gen_write_reg(rdst, result);
+        gen_write_reg(d->dc, rdst, result);
     }
     tcg_temp_free(result);
     tcg_temp_free(b);
@@ -2196,9 +2196,10 @@ static bool gen_three_reg(RXDecode *d)
     return true;
 }
 
-static int gen_rx_insn(DisasContextBase *base)
+static int gen_rx_insn(DisasContext *dc)
 {
-    RXDecode d = { base, base->pc, 0, false };
+    DisasContextBase *base = &dc->base;
+    RXDecode d = { dc, base, base->pc, 0, false };
     uint8_t b0 = rx_next8(&d);
 
     /* 0x40-0x5F: register/memory (unsigned byte) ALU group. */
@@ -2252,8 +2253,8 @@ static int gen_rx_insn(DisasContextBase *base)
             TCGv address = tcg_temp_new(), value = tcg_const_tl(immediate);
 
             rx_sync_pc(&d);
-            gen_address_reg(address, (b1 >> 4) & 7, displacement);
-            gen_store_mem(base, value, address, size);
+            gen_address_reg(d.dc, address, (b1 >> 4) & 7, displacement);
+            gen_store_mem(dc, value, address, size);
             tcg_temp_free(value);
             tcg_temp_free(address);
             return d.length;
@@ -2383,7 +2384,7 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
     dc->has_store = false;
     tcg_gen_insn_start(base->pc);
     bool near_page_end = (base->pc & (TARGET_PAGE_SIZE - 1)) >= TARGET_PAGE_SIZE - RX_DECODE_PAGE_GUARD;
-    int length = (near_page_end || env->force_interpreter) ? 0 : gen_rx_insn(base);
+    int length = (near_page_end || env->force_interpreter) ? 0 : gen_rx_insn(dc);
     if(length == 0) {
         /* Decode near the boundary at runtime so a fetch fault cannot discard
          * earlier instructions or escape while no TB is running. */
