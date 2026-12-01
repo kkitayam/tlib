@@ -167,8 +167,15 @@ static inline uint32_t rx_psw_flag_bit(unsigned selector)
 
 typedef struct DisasContext DisasContext;
 
-/* Larger than any instruction decoded by the RX interpreter. */
-#define RX_DECODE_PAGE_GUARD 16
+#define RX_MAX_INSN_SIZE 16
+
+typedef struct RXInsn {
+    uint32_t pc;
+    uint32_t length;
+    uint32_t fetched_length;
+    uint64_t opcode;
+    uint8_t bytes[RX_MAX_INSN_SIZE];
+} RXInsn;
 
 #include "cpu-all.h"
 #include "exec-all.h"
@@ -221,9 +228,7 @@ void tlib_arch_dispose(void);
 int cpu_handle_mmu_fault(CPUState *env, target_ulong address, int access_type, int mmu_idx, int no_page_fault,
                          target_phys_addr_t *paddr);
 
-/* Decode-only pass used by the translator to find the instruction length.
- * Returns the number of consumed bytes or -1 for an invalid instruction. */
-int rx_insn_length(CPUState *env, uint32_t pc);
+int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address);
 
 uint32_t rx_get_active_sp(CPUState *env);
 void rx_set_active_sp(CPUState *env, uint32_t value);

@@ -51,8 +51,8 @@ rx_store_overlaps_tb(CPUState *env, TranslationBlock *tb, tb_page_addr_t physica
     uint32_t tb_offset = tb->pc & ~TARGET_PAGE_MASK;
     uint32_t tb_size = tb->size;
 
-    if(tb_size == 1 && tb_offset >= TARGET_PAGE_SIZE - RX_DECODE_PAGE_GUARD) {
-        tb_size = RX_DECODE_PAGE_GUARD;
+    if(tb_size == 1 && tb_offset >= TARGET_PAGE_SIZE - RX_MAX_INSN_SIZE) {
+        tb_size = RX_MAX_INSN_SIZE;
     }
 
     uint32_t first_length = TARGET_PAGE_SIZE - tb_offset;

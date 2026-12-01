@@ -410,32 +410,32 @@ typedef struct RXDecode {
     DisasContextBase *base;
     uint32_t pc;
     uint32_t length;
+    uint32_t insn_length;
+    const uint8_t *bytes;
     bool pc_synced;
 } RXDecode;
 
 static uint8_t rx_next8(RXDecode *d)
 {
-    uint8_t value = ldub_code(d->pc + d->length);
-    d->length += 1;
-    return value;
+    tlib_assert(d->length < d->insn_length);
+    return d->bytes[d->length++];
+}
+
+static uint8_t rx_peek8(const RXDecode *d)
+{
+    tlib_assert(d->length < d->insn_length);
+    return d->bytes[d->length];
 }
 
 static uint16_t rx_next16(RXDecode *d)
 {
-    uint16_t value = ldub_code(d->pc + d->length);
-    value |= (uint16_t)ldub_code(d->pc + d->length + 1) << 8;
-    d->length += 2;
-    return value;
+    return rx_next8(d) | (uint16_t)rx_next8(d) << 8;
 }
 
 static uint32_t rx_next32(RXDecode *d)
 {
-    uint32_t value = ldub_code(d->pc + d->length);
-    value |= (uint32_t)ldub_code(d->pc + d->length + 1) << 8;
-    value |= (uint32_t)ldub_code(d->pc + d->length + 2) << 16;
-    value |= (uint32_t)ldub_code(d->pc + d->length + 3) << 24;
-    d->length += 4;
-    return value;
+    return rx_next8(d) | (uint32_t)rx_next8(d) << 8 |
+           (uint32_t)rx_next8(d) << 16 | (uint32_t)rx_next8(d) << 24;
 }
 
 /* Sign-extended immediate, matching rx_read_imm(). */
@@ -2196,10 +2196,16 @@ static bool gen_three_reg(RXDecode *d)
     return true;
 }
 
-static int gen_rx_insn(DisasContext *dc)
+static int gen_rx_insn(DisasContext *dc, const RXInsn *insn)
 {
     DisasContextBase *base = &dc->base;
-    RXDecode d = { dc, base, base->pc, 0, false };
+    RXDecode d = {
+        .dc = dc,
+        .base = base,
+        .pc = insn->pc,
+        .insn_length = insn->fetched_length,
+        .bytes = insn->bytes,
+    };
     uint8_t b0 = rx_next8(&d);
 
     /* 0x40-0x5F: register/memory (unsigned byte) ALU group. */
@@ -2289,7 +2295,7 @@ static int gen_rx_insn(DisasContext *dc)
         case 0x7e:
             return gen_unary_group(&d) ? (int)d.length : 0;
         case 0x7f: {
-            uint8_t b1 = ldub_code(d.pc + 1);
+            uint8_t b1 = rx_peek8(&d);
 
             if((b1 & 0xf0) == 0x00 || (b1 & 0xf0) == 0x10 ||
                (b1 & 0xf0) == 0x40 || (b1 & 0xf0) == 0x50) {
@@ -2382,13 +2388,42 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
     }
     dc->has_load = false;
     dc->has_store = false;
+
+    RXInsn insn;
+    uint32_t fault_address = base->pc;
+    bool near_page_end = (base->pc & (TARGET_PAGE_SIZE - 1)) >= TARGET_PAGE_SIZE - RX_MAX_INSN_SIZE;
+    if(!rx_decode_insn(env, base->pc, &insn, &fault_address)) {
+        if(base->pc != base->tb->pc) {
+            base->tb->icount--;
+            return 0;
+        }
+
+        tcg_gen_insn_start(base->pc);
+        tcg_gen_movi_tl(cpu_pc, base->pc);
+        TCGv_i32 pc = tcg_const_i32(base->pc);
+        gen_helper_rx_exec(cpu_env, pc);
+        tcg_temp_free_i32(pc);
+        base->tb->size++;
+        base->pc++;
+        base->is_jmp = DISAS_JUMP;
+        return 0;
+    }
+
     tcg_gen_insn_start(base->pc);
-    bool near_page_end = (base->pc & (TARGET_PAGE_SIZE - 1)) >= TARGET_PAGE_SIZE - RX_DECODE_PAGE_GUARD;
-    int length = (near_page_end || env->force_interpreter) ? 0 : gen_rx_insn(dc);
-    if(length == 0) {
-        /* Decode near the boundary at runtime so a fetch fault cannot discard
-         * earlier instructions or escape while no TB is running. */
-        length = near_page_end ? 1 : rx_insn_length(env, base->pc);
+
+    if(env->count_opcodes) {
+        generate_opcode_count_increment(env, insn.opcode);
+    }
+    if(unlikely(env->are_pre_opcode_execution_hooks_enabled)) {
+        generate_pre_opcode_execution_hook(env, insn.pc, insn.opcode);
+    }
+
+    int translated = env->force_interpreter || near_page_end ? 0 : gen_rx_insn(dc, &insn);
+    if(translated != 0 && translated != (int)insn.length) {
+        tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
+                    insn.pc, insn.length, translated);
+    }
+    if(translated == 0) {
         tcg_gen_movi_tl(cpu_pc, base->pc);
         TCGv_i32 pc = tcg_const_i32(base->pc);
         gen_helper_rx_exec(cpu_env, pc);
@@ -2396,8 +2431,12 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         base->is_jmp = DISAS_JUMP;
     }
 
-    base->tb->size += length;
-    base->pc += length;
+    if(unlikely(env->are_post_opcode_execution_hooks_enabled)) {
+        generate_post_opcode_execution_hook(env, insn.pc, insn.opcode);
+    }
+
+    base->tb->size += near_page_end && translated == 0 ? 1 : insn.length;
+    base->pc += insn.length;
 
     if(dc->has_store) {
         int done = gen_new_label();
@@ -2434,7 +2473,7 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
     }
 
     return !((DisasContext *)base)->stop_after_instruction &&
-           (base->pc - (base->tb->pc & TARGET_PAGE_MASK)) < TARGET_PAGE_SIZE - RX_DECODE_PAGE_GUARD;
+           (base->pc - (base->tb->pc & TARGET_PAGE_MASK)) < TARGET_PAGE_SIZE - RX_MAX_INSN_SIZE;
 }
 
 void gen_intermediate_code_epilogue(CPUState *env, DisasContextBase *base)

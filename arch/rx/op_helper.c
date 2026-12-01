@@ -20,26 +20,53 @@ typedef struct {
     uint32_t pc;
     uint32_t off;
     bool executing;
+    RXInsn *insn;
+    int fetch_error;
+    uint32_t fault_address;
 } RXReader;
 
 static uint8_t rx_next8(RXReader *r)
 {
-    uint32_t address = r->pc + r->off++;
-    return r->executing ? ldub_code_inner(address, rx_helper_retaddr) : ldub_code(address);
+    uint32_t address = r->pc + r->off;
+    uint8_t value;
+
+    if(r->executing) {
+        value = ldub_code_inner(address, rx_helper_retaddr);
+    } else if(r->fetch_error) {
+        value = 0;
+    } else {
+        value = ldub_err_code(address, &r->fetch_error);
+        if(r->fetch_error) {
+            r->fault_address = address;
+        }
+    }
+    if(r->insn != NULL && !r->fetch_error) {
+        tlib_assert(r->off < RX_MAX_INSN_SIZE);
+        r->insn->bytes[r->off] = value;
+    }
+    r->off++;
+    return value;
 }
 
 static uint16_t rx_next16(RXReader *r)
 {
-    uint16_t v = r->executing ? lduw_code_inner(r->pc + r->off, rx_helper_retaddr) : lduw_code(r->pc + r->off);
-    r->off += 2;
-    return v;
+    if(r->executing) {
+        uint16_t v = lduw_code_inner(r->pc + r->off, rx_helper_retaddr);
+        r->off += 2;
+        return v;
+    }
+    return rx_next8(r) | ((uint16_t)rx_next8(r) << 8);
 }
 
 static uint32_t rx_next32(RXReader *r)
 {
-    uint32_t v = r->executing ? ldl_code_inner(r->pc + r->off, rx_helper_retaddr) : ldl_code(r->pc + r->off);
-    r->off += 4;
-    return v;
+    if(r->executing) {
+        uint32_t v = ldl_code_inner(r->pc + r->off, rx_helper_retaddr);
+        r->off += 4;
+        return v;
+    }
+    return rx_next8(r) | ((uint32_t)rx_next8(r) << 8) |
+           ((uint32_t)rx_next8(r) << 16) | ((uint32_t)rx_next8(r) << 24);
 }
 
 /* A host callback may write PSW between accesses made by one instruction.
@@ -1089,9 +1116,14 @@ static void rx_raise_privileged(CPUState *env)
  * Execute (ex != 0) or just measure (ex == 0) one instruction located at pc.
  * Returns the instruction length, or -1 when the encoding is not supported.
  */
-static int rx_execute(CPUState *env, uint32_t pc, int ex)
+static int rx_execute(CPUState *env, uint32_t pc, int ex, RXInsn *insn, uint32_t *fault_address)
 {
-    RXReader r = { env, pc, 0, ex != 0 };
+    RXReader r = {
+        .env = env,
+        .pc = pc,
+        .executing = ex != 0,
+        .insn = insn,
+    };
     uint8_t b0 = rx_next8(&r);
     uint32_t jump = 0;
     int has_jump = 0;
@@ -2597,6 +2629,13 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex)
     result = (int)r.off;
 
 done:
+    if(!ex && r.fetch_error) {
+        *fault_address = r.fault_address;
+        return 0;
+    }
+    if(insn != NULL) {
+        insn->fetched_length = r.off;
+    }
     if(ex && result >= 0) {
         env->pc = has_jump ? jump : (pc + r.off);
     }
@@ -2607,13 +2646,23 @@ done:
 #undef SET_JUMP
 }
 
-int rx_insn_length(CPUState *env, uint32_t pc)
+int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address)
 {
     uint32_t saved_mode = env->interpreter_mode;
+    *insn = (RXInsn) { .pc = pc };
     env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
-    int length = rx_execute(env, pc, 0);
+    int result = rx_execute(env, pc, 0, insn, fault_address);
     env->interpreter_mode = saved_mode;
-    return length > 0 ? length : 1;
+    if(result == 0) {
+        return 0;
+    }
+
+    insn->length = result > 0 ? (uint32_t)result : 1;
+    tlib_assert(insn->length <= sizeof(insn->opcode));
+    for(uint32_t i = 0; i < insn->length; i++) {
+        insn->opcode |= (uint64_t)insn->bytes[i] << (i * 8);
+    }
+    return (int)insn->length;
 }
 
 void helper_rx_exec(CPUState *env, target_ulong pc)
@@ -2622,7 +2671,7 @@ void helper_rx_exec(CPUState *env, target_ulong pc)
 
     rx_helper_retaddr = GETPC_INTERNAL();
     env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
-    result = rx_execute(env, pc, 1);
+    result = rx_execute(env, pc, 1, NULL, NULL);
     if(result < 0) {
         env->exception_index = EXCP_RX_ILLEGAL_INSTRUCTION;
         cpu_loop_exit(env);
