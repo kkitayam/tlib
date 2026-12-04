@@ -16,55 +16,25 @@
 static __thread void *rx_helper_retaddr;
 
 typedef struct {
+    const RXInsn *insn;
     CPUState *env;
     uint32_t pc;
     uint32_t off;
-    bool executing;
-    RXInsn *insn;
-    int fetch_error;
-    uint32_t fault_address;
 } RXReader;
 
 static uint8_t rx_next8(RXReader *r)
 {
-    uint32_t address = r->pc + r->off;
-    uint8_t value;
-
-    if(r->executing) {
-        value = ldub_code_inner(address, rx_helper_retaddr);
-    } else if(r->fetch_error) {
-        value = 0;
-    } else {
-        value = ldub_err_code(address, &r->fetch_error);
-        if(r->fetch_error) {
-            r->fault_address = address;
-        }
-    }
-    if(r->insn != NULL && !r->fetch_error) {
-        tlib_assert(r->off < RX_MAX_INSN_SIZE);
-        r->insn->bytes[r->off] = value;
-    }
-    r->off++;
-    return value;
+    tlib_assert(r->off < r->insn->fetched_length);
+    return r->insn->bytes[r->off++];
 }
 
 static uint16_t rx_next16(RXReader *r)
 {
-    if(r->executing) {
-        uint16_t v = lduw_code_inner(r->pc + r->off, rx_helper_retaddr);
-        r->off += 2;
-        return v;
-    }
     return rx_next8(r) | ((uint16_t)rx_next8(r) << 8);
 }
 
 static uint32_t rx_next32(RXReader *r)
 {
-    if(r->executing) {
-        uint32_t v = ldl_code_inner(r->pc + r->off, rx_helper_retaddr);
-        r->off += 4;
-        return v;
-    }
     return rx_next8(r) | ((uint32_t)rx_next8(r) << 8) |
            ((uint32_t)rx_next8(r) << 16) | ((uint32_t)rx_next8(r) << 24);
 }
@@ -1104,6 +1074,478 @@ static int rx_memex_signed(int mx)
     return mx != 3;
 }
 
+typedef struct {
+    RXInsn *insn;
+    uint32_t pc;
+    void *retaddr;
+    bool faulting_fetch;
+    bool fetch_error;
+    uint32_t fault_address;
+} RXFetch;
+
+static uint8_t rx_fetch8(RXFetch *f)
+{
+    uint32_t address = f->pc + f->insn->fetched_length;
+    uint8_t value = 0;
+    int error = 0;
+
+    tlib_assert(f->insn->fetched_length < RX_MAX_INSN_SIZE);
+    if(f->fetch_error) {
+        return 0;
+    }
+    if(f->faulting_fetch) {
+        value = ldub_code_inner(address, f->retaddr);
+    } else {
+        value = ldub_err_code(address, &error);
+        if(error != 0) {
+            f->fetch_error = true;
+            f->fault_address = address;
+            return 0;
+        }
+    }
+    f->insn->bytes[f->insn->fetched_length++] = value;
+    return value;
+}
+
+static uint16_t rx_fetch16(RXFetch *f)
+{
+    return rx_fetch8(f) | (uint16_t)rx_fetch8(f) << 8;
+}
+
+static void rx_fetch_imm(RXFetch *f, int im)
+{
+    static const uint8_t lengths[] = { 4, 1, 2, 3 };
+    for(int i = 0; i < lengths[im]; i++) {
+        (void)rx_fetch8(f);
+    }
+}
+
+static void rx_fetch_disp(RXFetch *f, int type)
+{
+    if(type == 1) {
+        (void)rx_fetch8(f);
+    } else if(type == 2) {
+        (void)rx_fetch16(f);
+    }
+}
+
+static bool rx_control_register_valid(int cr)
+{
+    switch(cr & 15) {
+        case 0: case 1: case 2: case 3: case 4:
+        case 8: case 9: case 10: case 11: case 12: case 13:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static int rx_decode_insn_inner(CPUState *env, uint32_t pc, RXInsn *insn,
+                                uint32_t *fault_address, void *retaddr)
+{
+    RXFetch f = {
+        .insn = insn,
+        .pc = pc,
+        .retaddr = retaddr,
+        .faulting_fetch = retaddr != NULL,
+    };
+    int result = -1;
+    uint8_t b0;
+
+    *insn = (RXInsn) { .pc = pc };
+    b0 = rx_fetch8(&f);
+
+    if(b0 >= 0x40 && b0 <= 0x5f) {
+        int ss = b0 & 3;
+        (void)rx_fetch8(&f);
+        rx_fetch_disp(&f, ss);
+        result = (int)insn->fetched_length;
+        goto done;
+    }
+
+    if(b0 >= 0x80 && b0 <= 0xbf) {
+        (void)rx_fetch8(&f);
+        result = 2;
+        goto done;
+    }
+
+    if(b0 >= 0xc0 && b0 <= 0xef) {
+        int sz = (b0 >> 4) & 3;
+        int sd = (b0 >> 2) & 3;
+        int ss = b0 & 3;
+
+        (void)rx_fetch8(&f);
+        if(sz != 3) {
+            if(!(ss == 3 && sd != 3)) {
+                rx_fetch_disp(&f, ss);
+            }
+            if(sd != 3) {
+                rx_fetch_disp(&f, sd);
+            }
+            result = (int)insn->fetched_length;
+        }
+        goto done;
+    }
+
+    switch(b0) {
+        case 0x00:
+        case 0x02:
+        case 0x03:
+        case 0x08: case 0x09: case 0x0a: case 0x0b:
+        case 0x0c: case 0x0d: case 0x0e: case 0x0f:
+        case 0x10: case 0x11: case 0x12: case 0x13:
+        case 0x14: case 0x15: case 0x16: case 0x17:
+        case 0x18: case 0x19: case 0x1a: case 0x1b:
+        case 0x1c: case 0x1d: case 0x1e: case 0x1f:
+            result = 1;
+            break;
+        case 0x04:
+        case 0x05:
+            rx_fetch_imm(&f, 3);
+            result = 4;
+            break;
+        case 0x20: case 0x21: case 0x22: case 0x23:
+        case 0x24: case 0x25: case 0x26: case 0x27:
+        case 0x28: case 0x29: case 0x2a: case 0x2b:
+        case 0x2c: case 0x2d: case 0x2e: case 0x2f:
+        case 0x67:
+        case 0x68: case 0x69: case 0x6a: case 0x6b:
+        case 0x6c: case 0x6d:
+            (void)rx_fetch8(&f);
+            result = 2;
+            break;
+        case 0x38: case 0x39: case 0x3a: case 0x3b:
+            (void)rx_fetch16(&f);
+            result = 3;
+            break;
+        case 0x3c: case 0x3d: case 0x3e:
+            (void)rx_fetch8(&f);
+            (void)rx_fetch8(&f);
+            result = 3;
+            break;
+        case 0x3f: {
+            uint8_t b1 = rx_fetch8(&f);
+            (void)rx_fetch8(&f);
+            if((b1 >> 4) != 0) {
+                result = 3;
+            }
+            break;
+        }
+        case 0x06: {
+            uint8_t b1 = rx_fetch8(&f);
+            int grp = (b1 >> 4) & 3;
+            int op = (b1 >> 2) & 3;
+            int ss = b1 & 3;
+
+            if(grp == 2) {
+                uint8_t op2 = rx_fetch8(&f);
+                (void)rx_fetch8(&f);
+                rx_fetch_disp(&f, ss);
+                switch(op2) {
+                    case 0x00: case 0x02: case 0x04: case 0x05:
+                    case 0x06: case 0x07: case 0x08: case 0x09:
+                    case 0x0c: case 0x0d: case 0x10: case 0x11:
+                    case 0x15:
+                        result = (int)insn->fetched_length;
+                        break;
+                    default:
+                        break;
+                }
+            } else if(grp != 3) {
+                (void)rx_fetch8(&f);
+                rx_fetch_disp(&f, ss);
+                if(grp == 0 || op < 2) {
+                    result = (int)insn->fetched_length;
+                }
+            }
+            break;
+        }
+        case 0x60: case 0x61: case 0x62: case 0x63:
+        case 0x64: case 0x65: case 0x66:
+            (void)rx_fetch8(&f);
+            result = 2;
+            break;
+        case 0x6e: case 0x6f: {
+            uint8_t b1 = rx_fetch8(&f);
+            int first = b1 >> 4;
+            int last = b1 & 15;
+            if(first != 0 && last != 0 && first < last) {
+                result = 2;
+            }
+            break;
+        }
+        case 0x78: case 0x79: case 0x7a: case 0x7b:
+        case 0x7c: case 0x7d:
+            (void)rx_fetch8(&f);
+            result = 2;
+            break;
+        case 0x7e: {
+            uint8_t b1 = rx_fetch8(&f);
+            if((b1 >> 4) != 6 && (b1 >> 4) != 7) {
+                result = 2;
+            }
+            break;
+        }
+        case 0x70: case 0x71: case 0x72: case 0x73:
+            (void)rx_fetch8(&f);
+            rx_fetch_imm(&f, b0 & 3);
+            result = (int)insn->fetched_length;
+            break;
+        case 0x74: case 0x75: case 0x76: case 0x77: {
+            uint8_t b1 = rx_fetch8(&f);
+            int opsel = b1 >> 4;
+
+            if(b0 == 0x75 && opsel >= 4 && opsel <= 7) {
+                (void)rx_fetch8(&f);
+                result = 3;
+            } else if(opsel <= 3) {
+                rx_fetch_imm(&f, b0 & 3);
+                result = (int)insn->fetched_length;
+            }
+            break;
+        }
+        case 0x7f: {
+            uint8_t b1 = rx_fetch8(&f);
+            int hi = b1 & 0xf0;
+
+            if(hi == 0x00 || hi == 0x10 || hi == 0x40 || hi == 0x50 ||
+               hi == 0xa0 || hi == 0xb0) {
+                result = 2;
+            } else {
+                switch(b1) {
+                    case 0x83: case 0x87: case 0x8b: case 0x8f:
+                    case 0x93: case 0x94: case 0x95: case 0x96:
+                        result = 2;
+                        break;
+                    default:
+                        if((b1 & 0xfc) == 0x80 || (b1 & 0xfc) == 0x84 ||
+                           (b1 & 0xfc) == 0x88 || (b1 & 0xfc) == 0x8c) {
+                            result = 2;
+                        }
+                        break;
+                }
+            }
+            break;
+        }
+        case 0xf0: case 0xf1: case 0xf2: case 0xf3:
+        case 0xf4: case 0xf5: case 0xf6: case 0xf7: {
+            int sd = b0 & 3;
+            uint8_t b1 = rx_fetch8(&f);
+
+            if(b0 >= 0xf4 && b0 <= 0xf6 &&
+               (b1 & 15) >= 8 && (b1 & 15) <= 10) {
+                rx_fetch_disp(&f, sd);
+                result = (int)insn->fetched_length;
+            } else if(sd != 3) {
+                rx_fetch_disp(&f, sd);
+                result = (int)insn->fetched_length;
+            }
+            break;
+        }
+        case 0xf8: case 0xf9: case 0xfa: case 0xfb: {
+            int sd = b0 & 3;
+            uint8_t b1 = rx_fetch8(&f);
+            int im = (b1 >> 2) & 3;
+            int sz = b1 & 3;
+
+            if(sz != 3) {
+                if(sd != 3) {
+                    rx_fetch_disp(&f, sd);
+                }
+                rx_fetch_imm(&f, im);
+                result = (int)insn->fetched_length;
+            }
+            break;
+        }
+        case 0xfc: {
+            uint8_t b1 = rx_fetch8(&f);
+            (void)rx_fetch8(&f);
+
+            if((b1 & 0xf0) == 0x60) {
+                rx_fetch_disp(&f, b1 & 3);
+                result = (int)insn->fetched_length;
+            } else if((b1 & 0xfc) == 0x40) {
+                rx_fetch_disp(&f, b1 & 3);
+                result = (int)insn->fetched_length;
+            } else if((b1 & 0xf0) == 0xd0) {
+                if(((b1 >> 2) & 3) != 3) {
+                    rx_fetch_disp(&f, b1 & 3);
+                    result = (int)insn->fetched_length;
+                }
+            } else if(b1 == 0x5a || b1 == 0x5e) {
+                if(env->is_v3) {
+                    (void)rx_fetch16(&f);
+                    result = 5;
+                }
+            } else if(b1 >= 0x80 && b1 <= 0xa7) {
+                int fop = b1 >> 2;
+                rx_fetch_disp(&f, b1 & 3);
+                switch(fop) {
+                    case 0x20: case 0x21: case 0x22:
+                    case 0x23: case 0x24: case 0x25:
+                    case 0x26: case 0x28: case 0x29:
+                        result = (int)insn->fetched_length;
+                        break;
+                    default:
+                        break;
+                }
+            } else {
+                int alu_op = b1 >> 2;
+                int alu_sd = b1 & 3;
+
+                if(alu_sd != 3 &&
+                   (alu_op == 12 || alu_op == 13 || alu_op == 17 || alu_op == 21)) {
+                    rx_fetch_disp(&f, alu_sd);
+                    result = (int)insn->fetched_length;
+                } else if(b1 >= 0xe0) {
+                    rx_fetch_disp(&f, b1 & 3);
+                    result = (int)insn->fetched_length;
+                } else {
+                    switch(b1) {
+                        case 0x07: case 0x0f: case 0x3b:
+                        case 0x03: case 0x0b:
+                        case 0x13: case 0x17: case 0x1b: case 0x1f:
+                        case 0x23: case 0x27: case 0x33: case 0x37:
+                        case 0x47: case 0x4b: case 0x4f: case 0x57:
+                            result = 3;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
+            break;
+        }
+        case 0xfd: {
+            uint8_t b1 = rx_fetch8(&f);
+
+            if(b1 <= 0x0f || b1 == 0x17 || b1 == 0x18 || b1 == 0x19 ||
+               b1 == 0x1e || b1 == 0x1f || (b1 >= 0x44 && b1 <= 0x4f)) {
+                uint8_t b2 = rx_fetch8(&f);
+                int selector = (b2 >> 4) & 7;
+                if(!(b1 == 0x17 && selector != 0 && selector != 1 && selector != 3) &&
+                   !(b1 >= 0x44 && (b1 & 7) < 4)) {
+                    result = 3;
+                }
+            } else if((b1 >= 0x20 && b1 <= 0x2f) ||
+                      b1 == 0x38 || b1 == 0x39 ||
+                      b1 == 0x3c || b1 == 0x3d) {
+                (void)rx_fetch8(&f);
+                if((b1 >= 0x20 && b1 <= 0x22) ||
+                   (b1 >= 0x24 && b1 <= 0x2a) ||
+                   (b1 >= 0x2c && b1 <= 0x2f) ||
+                   b1 == 0x38 || b1 == 0x39 ||
+                   b1 == 0x3c || b1 == 0x3d) {
+                    result = 3;
+                }
+            } else if(b1 >= 0x6c && b1 <= 0x6f) {
+                (void)rx_fetch8(&f);
+                result = 3;
+            } else if(b1 == 0x72) {
+                uint8_t b2 = rx_fetch8(&f);
+                (void)rx_fetch16(&f);
+                (void)rx_fetch16(&f);
+                if((b2 >> 4) <= 4) {
+                    result = 7;
+                }
+            } else if(b1 == 0x76) {
+                if(env->is_v3) {
+                    uint8_t b2 = rx_fetch8(&f);
+                    int sub = b2 >> 4;
+                    if(sub >= 0xc && sub <= 0xf) {
+                        if(!f.faulting_fetch || !rx_instruction_user_mode(env)) {
+                            (void)rx_fetch8(&f);
+                        }
+                        result = 4;
+                    }
+                }
+            } else if(b1 >= 0xe0) {
+                (void)rx_fetch8(&f);
+                result = 3;
+            } else if((b1 & 0xf0) == 0x70) {
+                int im = (b1 >> 2) & 3;
+                uint8_t b2 = rx_fetch8(&f);
+                if((b1 & 3) == 3) {
+                    rx_fetch_imm(&f, im);
+                    result = (int)insn->fetched_length;
+                } else if((b1 & 3) == 0) {
+                    rx_fetch_imm(&f, im);
+                    switch(b2 >> 4) {
+                        case 2: case 4: case 5: case 6: case 7:
+                        case 8: case 9: case 12: case 13: case 14: case 15:
+                            result = (int)insn->fetched_length;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            } else {
+                switch(b1) {
+                    case 0x60: case 0x61: case 0x62:
+                    case 0x64: case 0x65: case 0x66: case 0x67:
+                    case 0x68: case 0x69: case 0x6a: case 0x6b:
+                        (void)rx_fetch8(&f);
+                        if((b1 != 0x6a && b1 != 0x6b) ||
+                           rx_control_register_valid(insn->bytes[2] >> 4)) {
+                            result = 3;
+                        }
+                        break;
+                    default:
+                        if((b1 & 0xe0) == 0x80 || (b1 & 0xe0) == 0xa0 ||
+                           (b1 & 0xe0) == 0xc0 || (b1 & 0xe0) == 0xe0) {
+                            uint8_t b2 = rx_fetch8(&f);
+                            if((b1 & 0xe0) != 0xe0 || (b2 & 0xf0) == 0xf0) {
+                                result = 3;
+                            }
+                        }
+                        break;
+                }
+            }
+            break;
+        }
+        case 0xfe: {
+            uint8_t b1 = rx_fetch8(&f);
+            (void)rx_fetch8(&f);
+            if(((b1 >> 4) & 3) != 3 && (b1 >> 6) != 2) {
+                result = 3;
+            }
+            break;
+        }
+        case 0xff: {
+            uint8_t b1 = rx_fetch8(&f);
+            (void)rx_fetch8(&f);
+            switch(b1 >> 4) {
+                case 0: case 2: case 3: case 4: case 5: case 6:
+                case 8: case 10: case 11:
+                    result = 3;
+                    break;
+                default:
+                    break;
+            }
+            break;
+        }
+        default:
+            break;
+    }
+
+done:
+    if(f.fetch_error) {
+        if(fault_address != NULL) {
+            *fault_address = f.fault_address;
+        }
+        return 0;
+    }
+
+    insn->length = result > 0 ? (uint32_t)result : 1;
+    tlib_assert(insn->length <= sizeof(insn->opcode));
+    if(!f.faulting_fetch) {
+        for(uint32_t i = 0; i < insn->length; i++) {
+            insn->opcode |= (uint64_t)insn->bytes[i] << (i * 8);
+        }
+    }
+    return (int)insn->length;
+}
+
 /* Privileged instruction exception, raised in user mode (PSW.PM = 1). The
  * saved PC is the faulting instruction itself (instruction canceling type). */
 static void rx_raise_privileged(CPUState *env)
@@ -1112,14 +1554,12 @@ static void rx_raise_privileged(CPUState *env)
     cpu_loop_exit(env);
 }
 
-/* Execute (ex != 0), or fetch and decode without state changes (ex == 0). */
-static int rx_execute(CPUState *env, uint32_t pc, int ex, RXInsn *insn, uint32_t *fault_address)
+static int rx_execute(CPUState *env, uint32_t pc, int ex, const RXInsn *insn)
 {
     RXReader r = {
+        .insn = insn,
         .env = env,
         .pc = pc,
-        .executing = ex != 0,
-        .insn = insn,
     };
     uint8_t b0 = rx_next8(&r);
     uint32_t jump = 0;
@@ -2626,13 +3066,6 @@ static int rx_execute(CPUState *env, uint32_t pc, int ex, RXInsn *insn, uint32_t
     result = (int)r.off;
 
 done:
-    if(!ex && r.fetch_error) {
-        *fault_address = r.fault_address;
-        return 0;
-    }
-    if(insn != NULL) {
-        insn->fetched_length = r.off;
-    }
     if(ex && result >= 0) {
         env->pc = has_jump ? jump : (pc + r.off);
     }
@@ -2645,30 +3078,18 @@ done:
 
 int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address)
 {
-    uint32_t saved_mode = env->interpreter_mode;
-    *insn = (RXInsn) { .pc = pc };
-    env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
-    int result = rx_execute(env, pc, 0, insn, fault_address);
-    env->interpreter_mode = saved_mode;
-    if(result == 0) {
-        return 0;
-    }
-
-    insn->length = result > 0 ? (uint32_t)result : 1;
-    tlib_assert(insn->length <= sizeof(insn->opcode));
-    for(uint32_t i = 0; i < insn->length; i++) {
-        insn->opcode |= (uint64_t)insn->bytes[i] << (i * 8);
-    }
-    return (int)insn->length;
+    return rx_decode_insn_inner(env, pc, insn, fault_address, NULL);
 }
 
 void helper_rx_exec(CPUState *env, target_ulong pc)
 {
+    RXInsn insn;
     int result;
 
     rx_helper_retaddr = GETPC_INTERNAL();
     env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
-    result = rx_execute(env, pc, 1, NULL, NULL);
+    (void)rx_decode_insn_inner(env, pc, &insn, NULL, rx_helper_retaddr);
+    result = rx_execute(env, pc, 1, &insn);
     if(result < 0) {
         env->exception_index = EXCP_RX_ILLEGAL_INSTRUCTION;
         cpu_loop_exit(env);
