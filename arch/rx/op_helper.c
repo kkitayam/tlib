@@ -10,6 +10,7 @@
 #include "cpu.h"
 #include "helper.h"
 #include "arch_callbacks.h"
+#include "callbacks.h"
 
 #include "softmmu_exec.h"
 
@@ -1089,7 +1090,7 @@ static uint8_t rx_fetch8(RXFetch *f)
     uint8_t value = 0;
     int error = 0;
 
-    tlib_assert(f->insn->fetched_length < RX_MAX_INSN_SIZE);
+    tlib_assert(f->insn->fetched_length < RX_DECODE_BUFFER_SIZE);
     if(f->fetch_error) {
         return 0;
     }
@@ -1536,10 +1537,12 @@ done:
         return 0;
     }
 
-    insn->length = result > 0 ? (uint32_t)result : 1;
-    tlib_assert(insn->length <= sizeof(insn->opcode));
+    insn->valid = result > 0;
+    insn->length = insn->valid ? (uint32_t)result : 1;
+    insn->opcode_length = insn->fetched_length;
+    tlib_assert(insn->opcode_length <= sizeof(insn->opcode));
     if(!f.faulting_fetch) {
-        for(uint32_t i = 0; i < insn->length; i++) {
+        for(uint32_t i = 0; i < insn->opcode_length; i++) {
             insn->opcode |= (uint64_t)insn->bytes[i] << (i * 8);
         }
     }
@@ -3100,6 +3103,20 @@ void helper_rx_debug(CPUState *env)
 {
     env->exception_index = EXCP_DEBUG;
     cpu_loop_exit(env);
+}
+
+void HELPER(rx_profiler_sp)(CPUState *env, target_ulong pc)
+{
+    uint32_t stack_pointer = rx_get_active_sp(env);
+
+    if(!env->profiler_sp_valid) {
+        env->profiler_sp = stack_pointer;
+        env->profiler_sp_valid = true;
+    } else if(env->profiler_sp != stack_pointer) {
+        tlib_profiler_announce_stack_pointer_change(pc, env->profiler_sp, stack_pointer,
+                                                    env->instructions_count_total_value);
+        env->profiler_sp = stack_pointer;
+    }
 }
 
 /* Called by the generic softmmu layer. RX has a flat, identity mapped address

@@ -129,6 +129,8 @@ typedef struct CPUState {
 
     bool is_v3;
     bool singlestep_enabled;
+    uint32_t profiler_sp;
+    bool profiler_sp_valid;
 
     CPU_COMMON
     /* Mode captured on entry to the interpreter, including length probes. */
@@ -167,15 +169,27 @@ static inline uint32_t rx_psw_flag_bit(unsigned selector)
 
 typedef struct DisasContext DisasContext;
 
-#define RX_MAX_INSN_SIZE 16
+/* MOV #imm32,dsp16[...] is the longest RX encoding. */
+#define RX_ISA_MAX_INSN_SIZE 8
+#define RX_OPCODE_MAX_BYTES  8
+
+/* rx_decode_insn() may fetch one complete instruction. */
+#define RX_DECODE_BUFFER_SIZE RX_ISA_MAX_INSN_SIZE
 
 typedef struct RXInsn {
     uint32_t pc;
     uint32_t length;
     uint32_t fetched_length;
+    uint32_t opcode_length;
     uint64_t opcode;
-    uint8_t bytes[RX_MAX_INSN_SIZE];
+    bool valid;
+    uint8_t bytes[RX_DECODE_BUFFER_SIZE];
 } RXInsn;
+
+_Static_assert(RX_ISA_MAX_INSN_SIZE <= RX_OPCODE_MAX_BYTES,
+               "RX opcode storage must contain the longest instruction");
+_Static_assert(sizeof(((RXInsn *)0)->opcode) == RX_OPCODE_MAX_BYTES,
+               "RX opcode width must match the documented storage limit");
 
 #include "cpu-all.h"
 #include "exec-all.h"

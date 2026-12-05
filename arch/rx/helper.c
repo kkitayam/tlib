@@ -51,10 +51,6 @@ rx_store_overlaps_tb(CPUState *env, TranslationBlock *tb, tb_page_addr_t physica
     uint32_t tb_offset = tb->pc & ~TARGET_PAGE_MASK;
     uint32_t tb_size = tb->size;
 
-    if(tb_size == 1 && tb_offset >= TARGET_PAGE_SIZE - RX_MAX_INSN_SIZE) {
-        tb_size = RX_MAX_INSN_SIZE;
-    }
-
     uint32_t first_length = TARGET_PAGE_SIZE - tb_offset;
     if(first_length > tb_size) {
         first_length = tb_size;
@@ -447,6 +443,8 @@ void rx_reset_state(CPUState *env)
     env->cpen = 0;
     env->link_flag = false;
     env->wfi = 0;
+    env->profiler_sp = 0;
+    env->profiler_sp_valid = false;
     pthread_mutex_lock(&env->interrupt_lock);
     env->interrupt_inputs = 0;
     env->interrupt_generation = 0;

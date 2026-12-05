@@ -2372,6 +2372,14 @@ static void gen_exit_on_mode_change(TranslationBlock *tb, uint32_t next_pc, uint
     gen_set_label(unchanged);
 }
 
+static void gen_profiler_sp_change(uint32_t pc)
+{
+    TCGv address = tcg_const_tl(pc);
+
+    gen_helper_rx_profiler_sp(cpu_env, address);
+    tcg_temp_free(address);
+}
+
 void gen_block_header_arch_action(TranslationBlock *tb)
 {
     gen_exit_on_mode_change(tb, tb->pc, 0);
@@ -2390,7 +2398,6 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
 
     RXInsn insn;
     uint32_t fault_address = base->pc;
-    bool near_page_end = (base->pc & (TARGET_PAGE_SIZE - 1)) >= TARGET_PAGE_SIZE - RX_MAX_INSN_SIZE;
     if(!rx_decode_insn(env, base->pc, &insn, &fault_address)) {
         if(base->pc != base->tb->pc) {
             base->tb->icount--;
@@ -2408,6 +2415,12 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         return 0;
     }
 
+    bool crosses_page = ((insn.pc ^ (insn.pc + insn.length - 1)) & TARGET_PAGE_MASK) != 0;
+    if(crosses_page && base->pc != base->tb->pc) {
+        base->tb->icount--;
+        return 0;
+    }
+
     tcg_gen_insn_start(base->pc);
 
     if(env->count_opcodes) {
@@ -2417,7 +2430,7 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         generate_pre_opcode_execution_hook(env, insn.pc, insn.opcode);
     }
 
-    int translated = env->force_interpreter || near_page_end ? 0 : gen_rx_insn(dc, &insn);
+    int translated = env->force_interpreter || crosses_page || !insn.valid ? 0 : gen_rx_insn(dc, &insn);
     if(translated != 0 && translated != (int)insn.length) {
         tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
                     insn.pc, insn.length, translated);
@@ -2434,7 +2447,11 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         generate_post_opcode_execution_hook(env, insn.pc, insn.opcode);
     }
 
-    base->tb->size += near_page_end && translated == 0 ? 1 : insn.length;
+    if(unlikely(env->guest_profiler_enabled)) {
+        gen_profiler_sp_change(insn.pc);
+    }
+
+    base->tb->size += insn.length;
     base->pc += insn.length;
 
     if(dc->has_store) {
@@ -2472,7 +2489,7 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
     }
 
     return !((DisasContext *)base)->stop_after_instruction &&
-           (base->pc - (base->tb->pc & TARGET_PAGE_MASK)) < TARGET_PAGE_SIZE - RX_MAX_INSN_SIZE;
+           (base->pc - (base->tb->pc & TARGET_PAGE_MASK)) < TARGET_PAGE_SIZE;
 }
 
 void gen_intermediate_code_epilogue(CPUState *env, DisasContextBase *base)
