@@ -2430,7 +2430,7 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         generate_pre_opcode_execution_hook(env, insn.pc, insn.opcode);
     }
 
-    int translated = env->force_interpreter || crosses_page || !insn.valid ? 0 : gen_rx_insn(dc, &insn);
+    int translated = env->force_interpreter || !insn.valid ? 0 : gen_rx_insn(dc, &insn);
     if(translated != 0 && translated != (int)insn.length) {
         tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
                     insn.pc, insn.length, translated);
@@ -2488,7 +2488,8 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         base->is_jmp = DISAS_JUMP;
     }
 
-    return !((DisasContext *)base)->stop_after_instruction &&
+    return !crosses_page &&
+           !((DisasContext *)base)->stop_after_instruction &&
            (base->pc - (base->tb->pc & TARGET_PAGE_MASK)) < TARGET_PAGE_SIZE;
 }
 
