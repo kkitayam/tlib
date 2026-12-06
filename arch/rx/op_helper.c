@@ -179,6 +179,20 @@ static void rx_write_mem(CPUState *env, int ex, uint32_t addr, int size, uint32_
     }
 }
 
+static void rx_write_mem_checked(CPUState *env, uint32_t addr, int size, uint32_t value)
+{
+    TranslationBlock *tb = env->current_tb;
+    int mmu_idx = cpu_mmu_index(env);
+
+    rx_write_mem(env, 1, addr, size, value);
+    if(tb != NULL) {
+        uint32_t flags = helper_rx_store_check(env, tb, addr, size, mmu_idx);
+        if(flags >= 2) {
+            helper_rx_store_flush(env);
+        }
+    }
+}
+
 static uint32_t rx_apply_size(uint32_t value, int size, int is_signed)
 {
     switch(size) {
@@ -804,7 +818,7 @@ static void rx_do_smovu(CPUState *env, int ex)
 
     while(count != 0) {
         uint8_t b = rx_ldub(env, r2++);
-        rx_stb(env, r1++, b);
+        rx_write_mem_checked(env, r1++, 1, b);
         count--;
         if(b == 0) {
             break;
@@ -828,7 +842,7 @@ static void rx_do_smovb(CPUState *env, int ex)
 
     while(count != 0) {
         uint8_t b = rx_ldub(env, r2--);
-        rx_stb(env, r1--, b);
+        rx_write_mem_checked(env, r1--, 1, b);
         count--;
     }
     rx_set_r(env, 1, r1);
@@ -849,7 +863,7 @@ static void rx_do_smovf(CPUState *env, int ex)
 
     while(count != 0) {
         uint8_t b = rx_ldub(env, r2++);
-        rx_stb(env, r1++, b);
+        rx_write_mem_checked(env, r1++, 1, b);
         count--;
     }
     rx_set_r(env, 1, r1);
@@ -870,7 +884,7 @@ static void rx_do_sstr(CPUState *env, int ex, int sz)
     count = rx_get_r(env, 3);
 
     while(count != 0) {
-        rx_write_mem(env, ex, r1, size, r2);
+        rx_write_mem_checked(env, r1, size, r2);
         r1 += (uint32_t)size;
         count--;
     }
@@ -1282,7 +1296,9 @@ static int rx_decode_insn_inner(CPUState *env, uint32_t pc, RXInsn *insn,
             break;
         case 0x7e: {
             uint8_t b1 = rx_fetch8(&f);
-            if((b1 >> 4) != 6 && (b1 >> 4) != 7) {
+            int hi = b1 >> 4;
+            if((hi != 6 && hi != 7) &&
+               (hi < 0xc || rx_control_register_valid(b1 & 15))) {
                 result = 2;
             }
             break;
@@ -3116,6 +3132,135 @@ void HELPER(rx_profiler_sp)(CPUState *env, target_ulong pc)
         tlib_profiler_announce_stack_pointer_change(pc, env->profiler_sp, stack_pointer,
                                                     env->instructions_count_total_value);
         env->profiler_sp = stack_pointer;
+    }
+}
+
+target_ulong HELPER(rx_movli)(CPUState *env, target_ulong address)
+{
+    rx_helper_retaddr = GETPC_INTERNAL();
+    env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
+    uint32_t value = rx_ldl(env, address);
+
+    env->link_flag = true;
+    return value;
+}
+
+target_ulong HELPER(rx_movco)(CPUState *env, target_ulong address, target_ulong value)
+{
+    rx_helper_retaddr = GETPC_INTERNAL();
+    env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
+    if(!env->link_flag) {
+        env->link_flag = false;
+        return 1;
+    }
+
+    rx_write_mem_checked(env, address, 4, value);
+    env->link_flag = false;
+    return 0;
+}
+
+void HELPER(rx_bank)(CPUState *env, uint32_t operation, uint32_t bank)
+{
+    rx_helper_retaddr = GETPC_INTERNAL();
+    env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
+    if(rx_instruction_user_mode(env)) {
+        env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
+        cpu_loop_exit(env);
+    }
+
+    if(operation == 0) {
+        rx_do_save(env, bank);
+    } else if(!rx_do_restore(env, bank)) {
+        env->exception_index = EXCP_RX_ILLEGAL_INSTRUCTION;
+        cpu_loop_exit(env);
+    }
+}
+
+void HELPER(rx_complex)(CPUState *env, uint32_t operation, uint32_t argument)
+{
+    rx_helper_retaddr = GETPC_INTERNAL();
+    env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
+
+    switch(operation) {
+        case RX_COMPLEX_BRK:
+            env->pc = rx_software_interrupt(env, 0, env->pc + 1, RX_HOOK_BRK);
+            break;
+        case RX_COMPLEX_INT:
+            env->pc = rx_software_interrupt(env, argument, env->pc + 3, RX_HOOK_INT_BASE + argument);
+            break;
+        case RX_COMPLEX_MVTIPL:
+            if(rx_instruction_user_mode(env)) {
+                env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
+                cpu_loop_exit(env);
+            }
+            env->psw = (env->psw & ~PSW_IPL_MASK) | ((argument & 15) << PSW_IPL_SHIFT);
+            break;
+        case RX_COMPLEX_SCMPU:
+            rx_do_scmpu(env, 1);
+            break;
+        case RX_COMPLEX_SMOVU:
+            rx_do_smovu(env, 1);
+            break;
+        case RX_COMPLEX_SMOVB:
+            rx_do_smovb(env, 1);
+            break;
+        case RX_COMPLEX_SMOVF:
+            rx_do_smovf(env, 1);
+            break;
+        case RX_COMPLEX_SUNTIL:
+        case RX_COMPLEX_SWHILE:
+            rx_do_suntil(env, 1, argument, operation == RX_COMPLEX_SWHILE);
+            break;
+        case RX_COMPLEX_SSTR:
+            rx_do_sstr(env, 1, argument);
+            break;
+        case RX_COMPLEX_RMPA:
+            rx_do_rmpa(env, 1, argument);
+            break;
+        case RX_COMPLEX_RTFI:
+            if(rx_instruction_user_mode(env)) {
+                env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
+                cpu_loop_exit(env);
+            }
+            env->psw = env->bpsw;
+            if(env->psw & PSW_PM) {
+                env->psw |= PSW_U;
+            }
+            env->link_flag = false;
+            rx_interrupt_return(env);
+            env->pc = env->bpc;
+            cpu_loop_exit(env);
+            break;
+        case RX_COMPLEX_RTE: {
+            if(rx_instruction_user_mode(env)) {
+                env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
+                cpu_loop_exit(env);
+            }
+            uint32_t new_pc = rx_pop(env, 1);
+            uint32_t new_psw = rx_pop(env, 1);
+            env->psw = new_psw;
+            if(env->psw & PSW_PM) {
+                env->psw |= PSW_U;
+            }
+            env->link_flag = false;
+            rx_interrupt_return(env);
+            env->pc = new_pc;
+            cpu_loop_exit(env);
+            break;
+        }
+        case RX_COMPLEX_WAIT:
+            if(rx_instruction_user_mode(env)) {
+                env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
+                cpu_loop_exit(env);
+            }
+            env->psw |= PSW_I;
+            env->wfi = true;
+            env->pc += 2;
+            env->exception_index = EXCP_WFI;
+            cpu_loop_exit(env);
+            break;
+        default:
+            tlib_abortf("Invalid RX complex operation %u", operation);
     }
 }
 

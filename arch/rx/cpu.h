@@ -66,6 +66,23 @@ enum {
     RX_DSP_SUB,
 };
 
+enum {
+    RX_COMPLEX_BRK,
+    RX_COMPLEX_INT,
+    RX_COMPLEX_MVTIPL,
+    RX_COMPLEX_SCMPU,
+    RX_COMPLEX_SMOVU,
+    RX_COMPLEX_SMOVB,
+    RX_COMPLEX_SMOVF,
+    RX_COMPLEX_SUNTIL,
+    RX_COMPLEX_SWHILE,
+    RX_COMPLEX_SSTR,
+    RX_COMPLEX_RMPA,
+    RX_COMPLEX_RTFI,
+    RX_COMPLEX_RTE,
+    RX_COMPLEX_WAIT,
+};
+
 #define RX_INTERRUPT_VECTORS     256
 #define RX_IRQ_VALID             (1u << 12)
 #define RX_IRQ_FAST              (1u << 13)

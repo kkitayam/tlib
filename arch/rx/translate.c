@@ -1243,6 +1243,20 @@ static bool gen_imm_alu(RXDecode *d, uint8_t b0)
         tcg_temp_free(value);
         return true;
     }
+    if(b0 == 0x75 && (opsel == 6 || opsel == 7)) {
+        TCGv operation = tcg_const_i32(opsel == 6 ? RX_COMPLEX_INT : RX_COMPLEX_MVTIPL);
+        TCGv argument = tcg_const_i32(rx_next8(d));
+
+        rx_sync_pc(d);
+        gen_helper_rx_complex(cpu_env, operation, argument);
+        if(opsel == 7) {
+            tcg_gen_movi_tl(cpu_pc, d->pc + d->length);
+        }
+        tcg_temp_free(argument);
+        tcg_temp_free(operation);
+        d->base->is_jmp = DISAS_JUMP;
+        return true;
+    }
     if(opsel > 3) {
         return false;
     }
@@ -1891,9 +1905,7 @@ static bool gen_extended_0xfd(RXDecode *d)
             size = 1 << (b1 - 0x38); load = true; pre = false; is_signed = false;
         } else if(b1 == 0x3c || b1 == 0x3d) {
             size = 1 << (b1 - 0x3c); load = true; pre = true; is_signed = false;
-        } else {
-            /* MOVCO/MOVLI keep using the interpreter for the link flag,
-             * and the remaining encodings are illegal. */
+        } else if(b1 != 0x27 && b1 != 0x2f) {
             return false;
         }
         b2 = rx_next8(d);
@@ -1903,20 +1915,38 @@ static bool gen_extended_0xfd(RXDecode *d)
         value = tcg_temp_new();
         rx_sync_pc(d);
         gen_read_reg(d->dc, address, base_reg);
-        if(pre) {
-            tcg_gen_subi_tl(address, address, size);
-            gen_write_reg(d->dc, base_reg, address);
-        }
-        if(load) {
-            gen_load_mem(d->dc, value, address, size, is_signed);
-            gen_write_reg(d->dc, data_reg, value);
-        } else {
+        if(b1 == 0x2f) {
+            TCGv result = tcg_temp_new();
+
+            gen_read_reg(d->dc, address, base_reg);
+            gen_helper_rx_movli(result, cpu_env, address);
+            gen_write_reg(d->dc, data_reg, result);
+            tcg_temp_free(result);
+        } else if(b1 == 0x27) {
+            TCGv result = tcg_temp_new();
+
+            gen_read_reg(d->dc, address, base_reg);
             gen_read_reg(d->dc, value, data_reg);
-            gen_store_mem(d->dc, value, address, size);
-        }
-        if(!pre) {
-            tcg_gen_addi_tl(address, address, size);
-            gen_write_reg(d->dc, base_reg, address);
+            gen_helper_rx_movco(result, cpu_env, address, value);
+            gen_write_reg(d->dc, data_reg, result);
+            tcg_temp_free(result);
+            d->dc->stop_after_instruction = true;
+        } else {
+            if(pre) {
+                tcg_gen_subi_tl(address, address, size);
+                gen_write_reg(d->dc, base_reg, address);
+            }
+            if(load) {
+                gen_load_mem(d->dc, value, address, size, is_signed);
+                gen_write_reg(d->dc, data_reg, value);
+            } else {
+                gen_read_reg(d->dc, value, data_reg);
+                gen_store_mem(d->dc, value, address, size);
+            }
+            if(!pre) {
+                tcg_gen_addi_tl(address, address, size);
+                gen_write_reg(d->dc, base_reg, address);
+            }
         }
         tcg_temp_free(value);
         tcg_temp_free(address);
@@ -1965,9 +1995,28 @@ static bool gen_extended_0xfd(RXDecode *d)
         return true;
     }
 
-    /* SAVE/RSTR are still executed by the interpreter. */
     if(b1 == 0x76) {
-        return false;
+        uint8_t b2 = rx_next8(d);
+        int sub = b2 >> 4;
+        TCGv bank = tcg_temp_new();
+        TCGv operation;
+
+        if(!d->dc->is_v3 || sub < 0xc) {
+            tcg_temp_free(bank);
+            return false;
+        }
+        if(sub == 0xc || sub == 0xd) {
+            gen_read_reg(d->dc, bank, b2 & 15);
+            (void)rx_next8(d);
+        } else {
+            tcg_gen_movi_tl(bank, rx_next8(d));
+        }
+        operation = tcg_const_i32(sub & 1);
+        rx_sync_pc(d);
+        gen_helper_rx_bank(cpu_env, operation, bank);
+        tcg_temp_free(operation);
+        tcg_temp_free(bank);
+        return true;
     }
 
     /* BMCnd/BNOT #imm:5, Rn */
@@ -2195,6 +2244,23 @@ static bool gen_three_reg(RXDecode *d)
     return true;
 }
 
+static void gen_complex(RXDecode *d, int operation, int argument)
+{
+    TCGv op = tcg_const_i32(operation);
+    TCGv arg = tcg_const_i32(argument);
+
+    rx_sync_pc(d);
+    gen_helper_rx_complex(cpu_env, op, arg);
+    if(operation == RX_COMPLEX_MVTIPL) {
+        tcg_gen_movi_tl(cpu_pc, d->pc + d->length);
+    } else if(operation >= RX_COMPLEX_SCMPU && operation <= RX_COMPLEX_RMPA) {
+        tcg_gen_movi_tl(cpu_pc, d->pc + d->length);
+    }
+    d->base->is_jmp = DISAS_JUMP;
+    tcg_temp_free(arg);
+    tcg_temp_free(op);
+}
+
 static int gen_rx_insn(DisasContext *dc, const RXInsn *insn)
 {
     DisasContextBase *base = &dc->base;
@@ -2225,6 +2291,9 @@ static int gen_rx_insn(DisasContext *dc, const RXInsn *insn)
     }
 
     switch(b0) {
+        case 0x00:
+            gen_complex(&d, RX_COMPLEX_BRK, 0);
+            return d.length;
         case 0x02:
             gen_rts(&d);
             return d.length;
@@ -2309,7 +2378,33 @@ static int gen_rx_insn(DisasContext *dc, const RXInsn *insn)
                 gen_satr();
                 return d.length;
             }
-            return 0;
+            rx_next8(&d);
+            if(b1 == 0x83) {
+                gen_complex(&d, RX_COMPLEX_SCMPU, 0);
+            } else if(b1 == 0x87) {
+                gen_complex(&d, RX_COMPLEX_SMOVU, 0);
+            } else if(b1 == 0x8b) {
+                gen_complex(&d, RX_COMPLEX_SMOVB, 0);
+            } else if(b1 == 0x8f) {
+                gen_complex(&d, RX_COMPLEX_SMOVF, 0);
+            } else if((b1 & 0xfc) == 0x80) {
+                gen_complex(&d, RX_COMPLEX_SUNTIL, b1 & 3);
+            } else if((b1 & 0xfc) == 0x84) {
+                gen_complex(&d, RX_COMPLEX_SWHILE, b1 & 3);
+            } else if((b1 & 0xfc) == 0x88) {
+                gen_complex(&d, RX_COMPLEX_SSTR, b1 & 3);
+            } else if((b1 & 0xfc) == 0x8c) {
+                gen_complex(&d, RX_COMPLEX_RMPA, b1 & 3);
+            } else if(b1 == 0x94) {
+                gen_complex(&d, RX_COMPLEX_RTFI, 0);
+            } else if(b1 == 0x95) {
+                gen_complex(&d, RX_COMPLEX_RTE, 0);
+            } else if(b1 == 0x96) {
+                gen_complex(&d, RX_COMPLEX_WAIT, 0);
+            } else {
+                return 0;
+            }
+            return d.length;
         }
         case 0xf0: case 0xf1: case 0xf2: case 0xf3:
         case 0xf4: case 0xf5: case 0xf6: case 0xf7:
@@ -2431,6 +2526,10 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
     }
 
     int translated = env->force_interpreter || !insn.valid ? 0 : gen_rx_insn(dc, &insn);
+    if(!env->force_interpreter && insn.valid && translated == 0) {
+        tlib_abortf("Valid RX instruction was not translated at PC %08X, opcode %016llX",
+                    insn.pc, (unsigned long long)insn.opcode);
+    }
     if(translated != 0 && translated != (int)insn.length) {
         tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
                     insn.pc, insn.length, translated);
