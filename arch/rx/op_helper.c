@@ -1484,7 +1484,9 @@ static int rx_decode_insn_inner(CPUState *env, uint32_t pc, RXInsn *insn,
                 uint8_t b2 = rx_fetch8(&f);
                 if((b1 & 3) == 3) {
                     rx_fetch_imm(&f, im);
-                    result = (int)insn->fetched_length;
+                    if(rx_control_register_valid(b2 & 15)) {
+                        result = (int)insn->fetched_length;
+                    }
                 } else if((b1 & 3) == 0) {
                     rx_fetch_imm(&f, im);
                     switch(b2 >> 4) {
@@ -1500,10 +1502,18 @@ static int rx_decode_insn_inner(CPUState *env, uint32_t pc, RXInsn *insn,
                 switch(b1) {
                     case 0x60: case 0x61: case 0x62:
                     case 0x64: case 0x65: case 0x66: case 0x67:
-                    case 0x68: case 0x69: case 0x6a: case 0x6b:
                         (void)rx_fetch8(&f);
-                        if((b1 != 0x6a && b1 != 0x6b) ||
-                           rx_control_register_valid(insn->bytes[2] >> 4)) {
+                        result = 3;
+                        break;
+                    case 0x68: case 0x69:
+                        (void)rx_fetch8(&f);
+                        if(rx_control_register_valid(insn->bytes[2] & 15)) {
+                            result = 3;
+                        }
+                        break;
+                    case 0x6a: case 0x6b:
+                        (void)rx_fetch8(&f);
+                        if(rx_control_register_valid(insn->bytes[2] >> 4)) {
                             result = 3;
                         }
                         break;
