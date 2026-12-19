@@ -2,6 +2,8 @@
 
 DEF_HELPER_2(rx_exec, void, env, tl)
 DEF_HELPER_1(rx_debug, void, env)
+DEF_HELPER_2(rx_exception, void, env, i32)
+DEF_HELPER_3(rx_fetch_fault, void, env, tl, tl)
 DEF_HELPER_2(rx_profiler_sp, void, env, tl)
 DEF_HELPER_3(rx_complex, void, env, i32, i32)
 DEF_HELPER_2(rx_movli, tl, env, tl)

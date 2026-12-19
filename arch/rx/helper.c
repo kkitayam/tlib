@@ -443,6 +443,8 @@ void rx_reset_state(CPUState *env)
     env->cpen = 0;
     env->link_flag = false;
     env->wfi = 0;
+    env->exception_index = -1;
+    env->mmu_fault = false;
     env->profiler_sp = 0;
     env->profiler_sp_valid = false;
     pthread_mutex_lock(&env->interrupt_lock);

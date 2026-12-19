@@ -2475,6 +2475,13 @@ static void gen_profiler_sp_change(uint32_t pc)
     tcg_temp_free(address);
 }
 
+static void gen_rx_exception(int exception)
+{
+    TCGv_i32 value = tcg_const_i32(exception);
+    gen_helper_rx_exception(cpu_env, value);
+    tcg_temp_free_i32(value);
+}
+
 void gen_block_header_arch_action(TranslationBlock *tb)
 {
     gen_exit_on_mode_change(tb, tb->pc, 0);
@@ -2502,8 +2509,10 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         tcg_gen_insn_start(base->pc);
         tcg_gen_movi_tl(cpu_pc, base->pc);
         TCGv_i32 pc = tcg_const_i32(base->pc);
-        gen_helper_rx_exec(cpu_env, pc);
+        TCGv_i32 address = tcg_const_i32(fault_address);
+        gen_helper_rx_fetch_fault(cpu_env, pc, address);
         tcg_temp_free_i32(pc);
+        tcg_temp_free_i32(address);
         base->tb->size++;
         base->pc++;
         base->is_jmp = DISAS_JUMP;
@@ -2534,7 +2543,11 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
                     insn.pc, insn.length, translated);
     }
-    if(translated == 0) {
+    if(!insn.valid && !env->force_interpreter) {
+        tcg_gen_movi_tl(cpu_pc, base->pc);
+        gen_rx_exception(EXCP_RX_ILLEGAL_INSTRUCTION);
+        base->is_jmp = DISAS_JUMP;
+    } else if(translated == 0) {
         tcg_gen_movi_tl(cpu_pc, base->pc);
         TCGv_i32 pc = tcg_const_i32(base->pc);
         gen_helper_rx_exec(cpu_env, pc);

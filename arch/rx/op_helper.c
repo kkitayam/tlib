@@ -3131,6 +3131,20 @@ void helper_rx_debug(CPUState *env)
     cpu_loop_exit(env);
 }
 
+void HELPER(rx_exception)(CPUState *env, uint32_t exception)
+{
+    env->exception_index = exception;
+    cpu_loop_exit(env);
+}
+
+void HELPER(rx_fetch_fault)(CPUState *env, target_ulong pc, target_ulong address)
+{
+    rx_helper_retaddr = GETPC_INTERNAL();
+    env->pc = pc;
+    (void)ldub_code_inner(address, rx_helper_retaddr);
+    cpu_loop_exit(env);
+}
+
 void HELPER(rx_profiler_sp)(CPUState *env, target_ulong pc)
 {
     uint32_t stack_pointer = rx_get_active_sp(env);
