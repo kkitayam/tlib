@@ -2534,8 +2534,8 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         generate_pre_opcode_execution_hook(env, insn.pc, insn.opcode);
     }
 
-    int translated = env->force_interpreter || !insn.valid ? 0 : gen_rx_insn(dc, &insn);
-    if(!env->force_interpreter && insn.valid && translated == 0) {
+    int translated = insn.valid ? gen_rx_insn(dc, &insn) : 0;
+    if(insn.valid && translated == 0) {
         tlib_abortf("Valid RX instruction was not translated at PC %08X, opcode %016llX",
                     insn.pc, (unsigned long long)insn.opcode);
     }
@@ -2543,15 +2543,9 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
                     insn.pc, insn.length, translated);
     }
-    if(!insn.valid && !env->force_interpreter) {
+    if(!insn.valid) {
         tcg_gen_movi_tl(cpu_pc, base->pc);
         gen_rx_exception(EXCP_RX_ILLEGAL_INSTRUCTION);
-        base->is_jmp = DISAS_JUMP;
-    } else if(translated == 0) {
-        tcg_gen_movi_tl(cpu_pc, base->pc);
-        TCGv_i32 pc = tcg_const_i32(base->pc);
-        gen_helper_rx_exec(cpu_env, pc);
-        tcg_temp_free_i32(pc);
         base->is_jmp = DISAS_JUMP;
     }
 

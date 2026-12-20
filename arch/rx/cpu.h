@@ -150,9 +150,6 @@ typedef struct CPUState {
     bool profiler_sp_valid;
 
     CPU_COMMON
-    /* Mode captured on entry to the interpreter, including length probes. */
-    uint32_t interpreter_mode;
-    bool force_interpreter;
     bool store_stats_enabled;
     uint64_t store_check_count;
     uint64_t store_mmio_fast_count;
