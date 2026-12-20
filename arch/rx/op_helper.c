@@ -3118,6 +3118,10 @@ void helper_rx_exec(CPUState *env, target_ulong pc)
     rx_helper_retaddr = GETPC_INTERNAL();
     env->interpreter_mode = env->psw & (PSW_U | PSW_PM);
     (void)rx_decode_insn_inner(env, pc, &insn, NULL, rx_helper_retaddr);
+    if(!insn.valid) {
+        env->exception_index = EXCP_RX_ILLEGAL_INSTRUCTION;
+        cpu_loop_exit(env);
+    }
     result = rx_execute(env, pc, 1, &insn);
     if(result < 0) {
         env->exception_index = EXCP_RX_ILLEGAL_INSTRUCTION;
@@ -3142,6 +3146,9 @@ void HELPER(rx_fetch_fault)(CPUState *env, target_ulong pc, target_ulong address
     rx_helper_retaddr = GETPC_INTERNAL();
     env->pc = pc;
     (void)ldub_code_inner(address, rx_helper_retaddr);
+    /* The block still contains the fetch-fault helper, so discard it to
+     * translate the newly fetched instruction on the next lookup. */
+    tb_phys_invalidate(env->current_tb, -1);
     cpu_loop_exit(env);
 }
 
