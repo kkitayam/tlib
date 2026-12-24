@@ -484,8 +484,8 @@ static uint32_t rx_disp(RXDecode *d, int type, int size)
     return 0;
 }
 
-/* The interpreter keeps PC at the instruction start until the instruction
- * completes.  Set it before the first operation that can fault. */
+/* Set PC to the instruction start before the first operation that can
+ * fault, so exceptions report the instruction PC. */
 static void rx_sync_pc(RXDecode *d)
 {
     if(!d->pc_synced) {
@@ -2500,7 +2500,7 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
 
     RXInsn insn;
     uint32_t fault_address = base->pc;
-    if(!rx_decode_insn(env, base->pc, &insn, &fault_address)) {
+    if(!rx_decode_insn(env, base->pc, &insn, &fault_address, base->mem_idx == MMU_USER_IDX)) {
         if(base->pc != base->tb->pc) {
             base->tb->icount--;
             return 0;
@@ -2534,19 +2534,29 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         generate_pre_opcode_execution_hook(env, insn.pc, insn.opcode);
     }
 
-    int translated = insn.valid ? gen_rx_insn(dc, &insn) : 0;
-    if(insn.valid && translated == 0) {
-        tlib_abortf("Valid RX instruction was not translated at PC %08X, opcode %016llX",
-                    insn.pc, (unsigned long long)insn.opcode);
-    }
-    if(translated != 0 && translated != (int)insn.length) {
-        tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
-                    insn.pc, insn.length, translated);
-    }
-    if(!insn.valid) {
+    uint32_t footprint = insn.length;
+    if(insn.privilege_exception) {
+        /* User-mode SAVE/RSTR raises the privilege exception without
+         * crossing into the trailing operand byte's page. */
         tcg_gen_movi_tl(cpu_pc, base->pc);
-        gen_rx_exception(EXCP_RX_ILLEGAL_INSTRUCTION);
+        gen_rx_exception(EXCP_RX_PRIVILEGED_INSTRUCTION);
         base->is_jmp = DISAS_JUMP;
+        footprint = insn.fetched_length;
+    } else {
+        int translated = insn.valid ? gen_rx_insn(dc, &insn) : 0;
+        if(insn.valid && translated == 0) {
+            tlib_abortf("Valid RX instruction was not translated at PC %08X, opcode %016llX",
+                        insn.pc, (unsigned long long)insn.opcode);
+        }
+        if(translated != 0 && translated != (int)insn.length) {
+            tlib_abortf("RX decoder length mismatch at PC %08X: fetch %d, translation %d",
+                        insn.pc, insn.length, translated);
+        }
+        if(!insn.valid) {
+            tcg_gen_movi_tl(cpu_pc, base->pc);
+            gen_rx_exception(EXCP_RX_ILLEGAL_INSTRUCTION);
+            base->is_jmp = DISAS_JUMP;
+        }
     }
 
     if(unlikely(env->are_post_opcode_execution_hooks_enabled)) {
@@ -2557,8 +2567,8 @@ int gen_intermediate_code(CPUState *env, DisasContextBase *base)
         gen_profiler_sp_change(insn.pc);
     }
 
-    base->tb->size += insn.length;
-    base->pc += insn.length;
+    base->tb->size += footprint;
+    base->pc += footprint;
 
     if(dc->has_store) {
         int done = gen_new_label();

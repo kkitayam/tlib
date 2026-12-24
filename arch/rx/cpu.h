@@ -197,6 +197,7 @@ typedef struct RXInsn {
     uint32_t opcode_length;
     uint64_t opcode;
     bool valid;
+    bool privilege_exception;
     uint8_t bytes[RX_DECODE_BUFFER_SIZE];
 } RXInsn;
 
@@ -256,8 +257,12 @@ void tlib_arch_dispose(void);
 int cpu_handle_mmu_fault(CPUState *env, target_ulong address, int access_type, int mmu_idx, int no_page_fault,
                          target_phys_addr_t *paddr);
 
-/* Returns zero when fetching the instruction fails. */
-int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address);
+/* Returns zero when fetching the instruction fails. Pass whether the TB runs
+ * in user mode, derived from the TB flags. A user-mode SAVE/RSTR sets
+ * privilege_exception and stops before its trailing operand byte, so
+ * fetched_length is shorter than length and translation raises the privilege
+ * exception without fetching the trailing byte. */
+int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address, bool user_mode);
 
 uint32_t rx_get_active_sp(CPUState *env);
 void rx_set_active_sp(CPUState *env, uint32_t value);

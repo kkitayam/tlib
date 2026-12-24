@@ -12,15 +12,19 @@
 #include "softmmu_exec.h"
 
 static __thread void *rx_helper_retaddr;
+/* Mode captured at helper entry. A host callback may change PSW between
+ * accesses made by one instruction, so keep the dispatch mode throughout
+ * the helper, as the TB does. */
+static __thread uint32_t rx_helper_mode;
 
-static bool rx_instruction_user_mode(CPUState *env)
+static bool rx_instruction_user_mode(void)
 {
-    return (env->psw & PSW_PM) != 0;
+    return (rx_helper_mode & PSW_PM) != 0;
 }
 
 static uint32_t *rx_instruction_sp(CPUState *env)
 {
-    return (env->psw & PSW_U) ? &env->usp : &env->isp;
+    return (rx_helper_mode & PSW_U) ? &env->usp : &env->isp;
 }
 
 static uint32_t rx_get_r(CPUState *env, int n)
@@ -44,7 +48,7 @@ static void rx_set_r(CPUState *env, int n, uint32_t value)
  * and the accessors below use the explicit-retaddr variants. */
 static inline uint8_t rx_ldub(CPUState *env, uint32_t addr)
 {
-    if(rx_instruction_user_mode(env)) {
+    if(rx_instruction_user_mode()) {
         return ldub_user_inner(addr, rx_helper_retaddr);
     }
     return ldub_kernel_inner(addr, rx_helper_retaddr);
@@ -52,7 +56,7 @@ static inline uint8_t rx_ldub(CPUState *env, uint32_t addr)
 
 static inline uint16_t rx_lduw(CPUState *env, uint32_t addr)
 {
-    if(rx_instruction_user_mode(env)) {
+    if(rx_instruction_user_mode()) {
         return lduw_user_inner(addr, rx_helper_retaddr);
     }
     return lduw_kernel_inner(addr, rx_helper_retaddr);
@@ -60,7 +64,7 @@ static inline uint16_t rx_lduw(CPUState *env, uint32_t addr)
 
 static inline uint32_t rx_ldl(CPUState *env, uint32_t addr)
 {
-    if(rx_instruction_user_mode(env)) {
+    if(rx_instruction_user_mode()) {
         return ldl_user_inner(addr, rx_helper_retaddr);
     }
     return ldl_kernel_inner(addr, rx_helper_retaddr);
@@ -86,7 +90,7 @@ static uint32_t rx_software_interrupt(CPUState *env, uint32_t vector, uint32_t r
 
 static inline void rx_stb(CPUState *env, uint32_t addr, uint8_t value)
 {
-    if(rx_instruction_user_mode(env)) {
+    if(rx_instruction_user_mode()) {
         stb_user_inner(addr, value, rx_helper_retaddr);
     } else {
         stb_kernel_inner(addr, value, rx_helper_retaddr);
@@ -95,7 +99,7 @@ static inline void rx_stb(CPUState *env, uint32_t addr, uint8_t value)
 
 static inline void rx_stw(CPUState *env, uint32_t addr, uint16_t value)
 {
-    if(rx_instruction_user_mode(env)) {
+    if(rx_instruction_user_mode()) {
         stw_user_inner(addr, value, rx_helper_retaddr);
     } else {
         stw_kernel_inner(addr, value, rx_helper_retaddr);
@@ -104,7 +108,7 @@ static inline void rx_stw(CPUState *env, uint32_t addr, uint16_t value)
 
 static inline void rx_stl(CPUState *env, uint32_t addr, uint32_t value)
 {
-    if(rx_instruction_user_mode(env)) {
+    if(rx_instruction_user_mode()) {
         stl_user_inner(addr, value, rx_helper_retaddr);
     } else {
         stl_kernel_inner(addr, value, rx_helper_retaddr);
@@ -734,8 +738,6 @@ static int rx_do_restore(CPUState *env, int bank)
 typedef struct {
     RXInsn *insn;
     uint32_t pc;
-    void *retaddr;
-    bool faulting_fetch;
     bool fetch_error;
     uint32_t fault_address;
 } RXFetch;
@@ -750,15 +752,11 @@ static uint8_t rx_fetch8(RXFetch *f)
     if(f->fetch_error) {
         return 0;
     }
-    if(f->faulting_fetch) {
-        value = ldub_code_inner(address, f->retaddr);
-    } else {
-        value = ldub_err_code(address, &error);
-        if(error != 0) {
-            f->fetch_error = true;
-            f->fault_address = address;
-            return 0;
-        }
+    value = ldub_err_code(address, &error);
+    if(error != 0) {
+        f->fetch_error = true;
+        f->fault_address = address;
+        return 0;
     }
     f->insn->bytes[f->insn->fetched_length++] = value;
     return value;
@@ -798,13 +796,11 @@ static bool rx_control_register_valid(int cr)
 }
 
 static int rx_decode_insn_inner(CPUState *env, uint32_t pc, RXInsn *insn,
-                                uint32_t *fault_address, void *retaddr)
+                                uint32_t *fault_address, bool user_mode)
 {
     RXFetch f = {
         .insn = insn,
         .pc = pc,
-        .retaddr = retaddr,
-        .faulting_fetch = retaddr != NULL,
     };
     int result = -1;
     uint8_t b0;
@@ -1112,7 +1108,9 @@ static int rx_decode_insn_inner(CPUState *env, uint32_t pc, RXInsn *insn,
                     uint8_t b2 = rx_fetch8(&f);
                     int sub = b2 >> 4;
                     if(sub >= 0xc && sub <= 0xf) {
-                        if(!f.faulting_fetch || !rx_instruction_user_mode(env)) {
+                        if(user_mode) {
+                            insn->privilege_exception = true;
+                        } else {
                             (void)rx_fetch8(&f);
                         }
                         result = 4;
@@ -1209,17 +1207,15 @@ done:
     insn->length = insn->valid ? (uint32_t)result : 1;
     insn->opcode_length = insn->fetched_length;
     tlib_assert(insn->opcode_length <= sizeof(insn->opcode));
-    if(!f.faulting_fetch) {
-        for(uint32_t i = 0; i < insn->opcode_length; i++) {
-            insn->opcode |= (uint64_t)insn->bytes[i] << (i * 8);
-        }
+    for(uint32_t i = 0; i < insn->opcode_length; i++) {
+        insn->opcode |= (uint64_t)insn->bytes[i] << (i * 8);
     }
     return (int)insn->length;
 }
 
-int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address)
+int rx_decode_insn(CPUState *env, uint32_t pc, RXInsn *insn, uint32_t *fault_address, bool user_mode)
 {
-    return rx_decode_insn_inner(env, pc, insn, fault_address, NULL);
+    return rx_decode_insn_inner(env, pc, insn, fault_address, user_mode);
 }
 
 void helper_rx_debug(CPUState *env)
@@ -1262,6 +1258,7 @@ void HELPER(rx_profiler_sp)(CPUState *env, target_ulong pc)
 target_ulong HELPER(rx_movli)(CPUState *env, target_ulong address)
 {
     rx_helper_retaddr = GETPC_INTERNAL();
+    rx_helper_mode = env->psw & (PSW_U | PSW_PM);
     uint32_t value = rx_ldl(env, address);
 
     env->link_flag = true;
@@ -1271,6 +1268,7 @@ target_ulong HELPER(rx_movli)(CPUState *env, target_ulong address)
 target_ulong HELPER(rx_movco)(CPUState *env, target_ulong address, target_ulong value)
 {
     rx_helper_retaddr = GETPC_INTERNAL();
+    rx_helper_mode = env->psw & (PSW_U | PSW_PM);
     if(!env->link_flag) {
         env->link_flag = false;
         return 1;
@@ -1284,7 +1282,8 @@ target_ulong HELPER(rx_movco)(CPUState *env, target_ulong address, target_ulong 
 void HELPER(rx_bank)(CPUState *env, uint32_t operation, uint32_t bank)
 {
     rx_helper_retaddr = GETPC_INTERNAL();
-    if(rx_instruction_user_mode(env)) {
+    rx_helper_mode = env->psw & (PSW_U | PSW_PM);
+    if(rx_instruction_user_mode()) {
         env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
         cpu_loop_exit(env);
     }
@@ -1300,6 +1299,7 @@ void HELPER(rx_bank)(CPUState *env, uint32_t operation, uint32_t bank)
 void HELPER(rx_complex)(CPUState *env, uint32_t operation, uint32_t argument)
 {
     rx_helper_retaddr = GETPC_INTERNAL();
+    rx_helper_mode = env->psw & (PSW_U | PSW_PM);
 
     switch(operation) {
         case RX_COMPLEX_BRK:
@@ -1309,7 +1309,7 @@ void HELPER(rx_complex)(CPUState *env, uint32_t operation, uint32_t argument)
             env->pc = rx_software_interrupt(env, argument, env->pc + 3, RX_HOOK_INT_BASE + argument);
             break;
         case RX_COMPLEX_MVTIPL:
-            if(rx_instruction_user_mode(env)) {
+            if(rx_instruction_user_mode()) {
                 env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
                 cpu_loop_exit(env);
             }
@@ -1338,7 +1338,7 @@ void HELPER(rx_complex)(CPUState *env, uint32_t operation, uint32_t argument)
             rx_do_rmpa(env, 1, argument);
             break;
         case RX_COMPLEX_RTFI:
-            if(rx_instruction_user_mode(env)) {
+            if(rx_instruction_user_mode()) {
                 env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
                 cpu_loop_exit(env);
             }
@@ -1352,7 +1352,7 @@ void HELPER(rx_complex)(CPUState *env, uint32_t operation, uint32_t argument)
             cpu_loop_exit(env);
             break;
         case RX_COMPLEX_RTE: {
-            if(rx_instruction_user_mode(env)) {
+            if(rx_instruction_user_mode()) {
                 env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
                 cpu_loop_exit(env);
             }
@@ -1369,7 +1369,7 @@ void HELPER(rx_complex)(CPUState *env, uint32_t operation, uint32_t argument)
             break;
         }
         case RX_COMPLEX_WAIT:
-            if(rx_instruction_user_mode(env)) {
+            if(rx_instruction_user_mode()) {
                 env->exception_index = EXCP_RX_PRIVILEGED_INSTRUCTION;
                 cpu_loop_exit(env);
             }
