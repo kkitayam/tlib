@@ -157,7 +157,7 @@ static void rx_write_mem(CPUState *env, int ex, uint32_t addr, int size, uint32_
 static void rx_write_mem_checked(CPUState *env, uint32_t addr, int size, uint32_t value)
 {
     TranslationBlock *tb = env->current_tb;
-    int mmu_idx = cpu_mmu_index(env);
+    int mmu_idx = (rx_helper_mode & PSW_PM) ? MMU_USER_IDX : MMU_KERNEL_IDX;
 
     rx_write_mem(env, 1, addr, size, value);
     if(tb != NULL) {
